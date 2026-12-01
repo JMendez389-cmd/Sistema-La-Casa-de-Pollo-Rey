@@ -14,7 +14,24 @@ CARPETA_MEDIA = "media_app"
 DIAS_AVISO_VENCIMIENTO = 5
 UMBRAL_STOCK_AMARILLO = 5.0   # 5 unidades -> amarillo
 UMBRAL_STOCK_ROJO = 4.0       # <= 4 unidades -> rojo (>= 6 -> verde)
-UNIDADES_MEDIDA = ["Unidad", "Libra", "Onza", "Kilogramo", "Litro", "Caja", "Bolsa"]
+UNIDADES_MEDIDA = [
+    "Unidad",
+    "Libra",
+    "Paquete",
+    "Lata",
+    "Bolsa",
+    "Caja",
+    "Bandeja",
+    "Bote",
+    "Cartón",
+    "Onza",
+    "Kilogramo",
+    "Litro",
+    "Galón",
+    "Pieza",
+    "Cubeta",
+    "Red/Malla",
+]
 CATEGORIAS_INICIALES = [
     "Pollo fresco",
     "Congelados",
@@ -1339,7 +1356,7 @@ if es_editor and st.session_state.get("forzar_papelera_lateral"):
     st.session_state["radio_vista_lateral"] = etiqueta_papelera_menu
     st.session_state["forzar_papelera_lateral"] = False
 
-estado_barra = "expanded" if (es_editor and st.session_state["barra_lateral_abierta"]) else "collapsed"
+estado_barra = "expanded" if st.session_state["barra_lateral_abierta"] else "collapsed"
 st.set_page_config(
     page_title=cfg_app.get("nombre_negocio", "La Casa del Pollo Rey"),
     layout="wide",
@@ -1357,56 +1374,83 @@ alertas_activas = construir_notificaciones_urgentes(
 )
 num_alertas = len(alertas_activas)
 
-if es_editor and st.session_state["barra_lateral_abierta"]:
+if st.session_state["barra_lateral_abierta"]:
     with st.sidebar:
         st.markdown("### ☰ Menú lateral")
         if st.button("Cerrar barra lateral", key="btn_cerrar_sidebar", use_container_width=True):
             st.session_state["barra_lateral_abierta"] = False
             st.session_state["claves_desbloqueadas"] = False
+            st.session_state["mostrar_login_editor"] = False
             st.rerun()
 
         st.divider()
-        opciones_radio_lat = [
-            "Sistema principal",
-            "⚙️ Configuración",
-            etiqueta_papelera_menu,
-            etiqueta_claves_menu,
-        ]
-        if st.session_state.get("radio_vista_lateral") not in opciones_radio_lat:
-            st.session_state["radio_vista_lateral"] = "Sistema principal"
-        vista_lateral = st.radio(
-            "Ir a:",
-            opciones_radio_lat,
-            key="radio_vista_lateral",
-        )
 
-        st.divider()
-        st.caption(f"Plantilla activa: **{cfg_app.get('plantilla_activa', 'Plantilla Principal')}**")
-        st.caption(f"Elementos en papelera: **{num_papelera}**")
-        cfg_pap_side = datos.get("papelera_auto_config") or {}
-        estado_auto_side = cfg_pap_side.get("modo_etiqueta", "Desactivado") if cfg_pap_side.get("activo") else "Desactivado"
-        st.caption(f"Autoborrado papelera: **{estado_auto_side}**")
+        if es_editor:
+            if st.button("👁️ Pasar a Lector", key="btn_modo_rol", use_container_width=True):
+                st.session_state["rol_acceso"] = "lector"
+                st.session_state["barra_lateral_abierta"] = False
+                st.session_state["claves_desbloqueadas"] = False
+                st.session_state["mostrar_login_editor"] = False
+                st.rerun()
+
+            st.divider()
+            opciones_radio_lat = [
+                "Sistema principal",
+                "⚙️ Configuración",
+                etiqueta_papelera_menu,
+                etiqueta_claves_menu,
+            ]
+            if st.session_state.get("radio_vista_lateral") not in opciones_radio_lat:
+                st.session_state["radio_vista_lateral"] = "Sistema principal"
+            vista_lateral = st.radio(
+                "Ir a:",
+                opciones_radio_lat,
+                key="radio_vista_lateral",
+            )
+
+            st.divider()
+            st.caption(f"Plantilla activa: **{cfg_app.get('plantilla_activa', 'Plantilla Principal')}**")
+            st.caption(f"Elementos en papelera: **{num_papelera}**")
+            cfg_pap_side = datos.get("papelera_auto_config") or {}
+            estado_auto_side = cfg_pap_side.get("modo_etiqueta", "Desactivado") if cfg_pap_side.get("activo") else "Desactivado"
+            st.caption(f"Autoborrado papelera: **{estado_auto_side}**")
+        else:
+            vista_lateral = "Sistema principal"
+            st.caption("👁️ **Modo Lector activo**")
+            if st.button("✏️ Acceso Editor", key="btn_modo_rol", use_container_width=True):
+                st.session_state["mostrar_login_editor"] = not st.session_state.get("mostrar_login_editor", False)
+                st.rerun()
+
+            if st.session_state.get("mostrar_login_editor", False):
+                with st.form("form_login_editor_sb"):
+                    clave_ed_in = st.text_input("Contraseña de Editor *", type="password", key="input_clave_editor_acceso")
+                    confirmar_ed = st.form_submit_button("Entrar como Editor", use_container_width=True)
+                    cancelar_ed = st.form_submit_button("Cancelar", use_container_width=True)
+                    if confirmar_ed:
+                        if clave_ed_in == clave_editor_activa:
+                            st.session_state["rol_acceso"] = "editor"
+                            st.session_state["mostrar_login_editor"] = False
+                            st.session_state["radio_vista_lateral"] = "Sistema principal"
+                            st.rerun()
+                        else:
+                            st.error("Contraseña de Editor incorrecta.")
+                    elif cancelar_ed:
+                        st.session_state["mostrar_login_editor"] = False
+                        st.rerun()
 else:
     vista_lateral = "Sistema principal"
 
 if not es_editor or not st.session_state["barra_lateral_abierta"] or vista_lateral != etiqueta_claves_menu:
     st.session_state["claves_desbloqueadas"] = False
 
-# Barra superior: cambia según si está en Modo Editor o Modo Lector
+# Barra superior: limpia para móvil; el acceso a Editor vive en la barra lateral
 if es_editor:
-    col_menu_izq, col_rol_top, col_badge_top, col_resp_top, col_tema_top = st.columns([1.6, 1.6, 2.2, 1.5, 1.4], gap="small")
+    col_menu_izq, col_badge_top, col_resp_top, col_tema_top = st.columns([1.8, 2.3, 1.5, 1.4], gap="small")
     with col_menu_izq:
-        etiqueta_menu_izq = "✕ Cerrar barra lateral" if st.session_state["barra_lateral_abierta"] else "☰ Abrir barra lateral"
+        etiqueta_menu_izq = "✕ Cerrar menú" if st.session_state["barra_lateral_abierta"] else "☰ Menú"
         if st.button(etiqueta_menu_izq, key="btn_toggle_sidebar", use_container_width=True):
             st.session_state["barra_lateral_abierta"] = not st.session_state["barra_lateral_abierta"]
             st.session_state["claves_desbloqueadas"] = False
-            st.rerun()
-    with col_rol_top:
-        if st.button("👁️ Pasar a Lector", key="btn_modo_rol", use_container_width=True):
-            st.session_state["rol_acceso"] = "lector"
-            st.session_state["barra_lateral_abierta"] = False
-            st.session_state["claves_desbloqueadas"] = False
-            st.session_state["mostrar_login_editor"] = False
             st.rerun()
     with col_badge_top:
         tipo_badge = "primary" if num_alertas > 0 else "secondary"
@@ -1428,39 +1472,25 @@ if es_editor:
             guardar_datos(datos)
             st.rerun()
 else:
-    col_lec_info, col_act_lec, col_entrar_ed, col_tema_lec = st.columns([4.5, 1.6, 1.9, 1.3], gap="small")
+    col_menu_lec, col_lec_info, col_act_lec, col_tema_lec = st.columns([1.4, 3.6, 1.7, 1.3], gap="small")
+    with col_menu_lec:
+        etiqueta_menu_lec = "✕ Cerrar" if st.session_state["barra_lateral_abierta"] else "☰ Menú"
+        if st.button(etiqueta_menu_lec, key="btn_toggle_sidebar", use_container_width=True):
+            st.session_state["barra_lateral_abierta"] = not st.session_state["barra_lateral_abierta"]
+            if not st.session_state["barra_lateral_abierta"]:
+                st.session_state["mostrar_login_editor"] = False
+            st.rerun()
     with col_lec_info:
         estado_nube_txt = "Nube activa" if nube_configurada() else "Modo local"
-        st.caption(f"👁️ **Modo Lector (Solo vista)** · {estado_nube_txt}")
+        st.caption(f"👁️ **Modo Lector** · {estado_nube_txt}")
     with col_act_lec:
-        if st.button("🔄 Actualizar datos", key="btn_actualizar_nube", use_container_width=True):
-            st.rerun()
-    with col_entrar_ed:
-        if st.button("✏️ Acceso Editor", key="btn_modo_rol", use_container_width=True):
-            st.session_state["mostrar_login_editor"] = not st.session_state.get("mostrar_login_editor", False)
+        if st.button("🔄 Actualizar", key="btn_actualizar_nube", use_container_width=True):
             st.rerun()
     with col_tema_lec:
         texto_boton_tema = "☀️ Claro" if modo_oscuro else "🌙 Oscuro"
         if st.button(texto_boton_tema, key="btn_alternar_tema", use_container_width=True):
             st.session_state["tema_app"] = "claro" if modo_oscuro else "oscuro"
             st.rerun()
-
-    if st.session_state.get("mostrar_login_editor", False):
-        with st.form("form_login_editor"):
-            clave_ed_in = st.text_input("Contraseña de Editor *", type="password", key="input_clave_editor_acceso")
-            c_ed1, c_ed2 = st.columns([1.2, 1.2])
-            confirmar_ed = c_ed1.form_submit_button("Entrar como Editor")
-            cancelar_ed = c_ed2.form_submit_button("Cancelar")
-            if confirmar_ed:
-                if clave_ed_in == clave_editor_activa:
-                    st.session_state["rol_acceso"] = "editor"
-                    st.session_state["mostrar_login_editor"] = False
-                    st.rerun()
-                else:
-                    st.error("Contraseña de Editor incorrecta.")
-            elif cancelar_ed:
-                st.session_state["mostrar_login_editor"] = False
-                st.rerun()
 
 if st.session_state.get("error_nube_msg"):
     st.warning(st.session_state["error_nube_msg"])
@@ -1512,7 +1542,7 @@ st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
 # ==============================================================================
 if not es_editor:
     st.subheader("📋 Estado actual de los productos")
-    st.caption("Vista de solo lectura. Si se acaban de ingresar o modificar productos, haz clic en **Actualizar datos**.")
+    st.caption("Vista de solo lectura. Si se acaban de ingresar o modificar productos, haz clic en **Actualizar**.")
 
     total_prods_lec = len(datos["productos"])
     stock_bajo_lec = sum(1 for p in datos["productos"] if clasificar_stock(float(p.get("cantidad", 0.0))) in ("Poco producto", "Por surtir pronto"))
@@ -2086,7 +2116,7 @@ elif vista_lateral == etiqueta_claves_menu:
                     st.error("Contraseña principal incorrecta.")
     else:
         with st.form("form_editar_claves_secciones"):
-            st.markdown("**Acceso al Modo Editor (pantalla inicial / enlace compartido)**")
+            st.markdown("**Acceso al Modo Editor (barra lateral / enlace compartido)**")
             nueva_clave_editor = st.text_input(
                 "Contraseña para entrar a Modo Editor *",
                 value=clave_editor_activa,
