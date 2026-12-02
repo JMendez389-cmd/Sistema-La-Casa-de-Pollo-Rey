@@ -15,6 +15,7 @@ CARPETA_MEDIA = "media_app"
 DIAS_AVISO_VENCIMIENTO_DEF = 5
 UMBRAL_STOCK_AMARILLO_DEF = 5.0   # <= umbral amarillo (y > umbral rojo) -> Por surtir pronto
 UMBRAL_STOCK_ROJO_DEF = 4.0       # <= umbral rojo -> Poco producto
+DIAS_COBERTURA_DEF = 7            # Días de referencia de stock / cobertura
 
 UNIDADES_MEDIDA_INICIALES = [
     "Unidad",
@@ -249,10 +250,74 @@ def obtener_reglas_inventario(datos):
         umbral_amarillo = UMBRAL_STOCK_AMARILLO_DEF
     umbral_amarillo = max(umbral_rojo, round(umbral_amarillo, 2))
 
+    try:
+        dias_suficiente = int(reglas.get("dias_stock_suficiente", DIAS_COBERTURA_DEF))
+    except (TypeError, ValueError):
+        dias_suficiente = DIAS_COBERTURA_DEF
+    dias_suficiente = max(0, dias_suficiente)
+
+    try:
+        dias_surtir = int(reglas.get("dias_aviso_surtir", max(1, dias_suficiente // 2)))
+    except (TypeError, ValueError):
+        dias_surtir = max(1, dias_suficiente // 2)
+    dias_surtir = max(0, dias_surtir)
+
+    try:
+        dias_bajo = int(reglas.get("dias_stock_bajo", max(0, dias_surtir - 1)))
+    except (TypeError, ValueError):
+        dias_bajo = max(0, dias_surtir - 1)
+    dias_bajo = max(0, dias_bajo)
+
     return {
         "dias_aviso_vencimiento": dias_aviso,
         "umbral_stock_rojo": umbral_rojo,
         "umbral_stock_amarillo": umbral_amarillo,
+        "dias_stock_suficiente": dias_suficiente,
+        "dias_aviso_surtir": dias_surtir,
+        "dias_stock_bajo": dias_bajo,
+    }
+
+
+def obtener_regla_producto(prod, reglas_globales):
+    umbral_rojo = float(reglas_globales["umbral_stock_rojo"])
+    umbral_amarillo = float(reglas_globales["umbral_stock_amarillo"])
+    dias_suf = int(reglas_globales["dias_stock_suficiente"])
+    dias_sur = int(reglas_globales["dias_aviso_surtir"])
+    dias_baj = int(reglas_globales["dias_stock_bajo"])
+    forzar_suf = bool(prod.get("forzar_stock_suficiente", False))
+
+    reg_p = prod.get("regla_stock_custom") or {}
+    activo_custom = bool(reg_p.get("activo", False))
+    if activo_custom:
+        try:
+            umbral_rojo = max(0.0, round(float(reg_p.get("umbral_rojo", umbral_rojo)), 2))
+        except (TypeError, ValueError):
+            pass
+        try:
+            umbral_amarillo = max(umbral_rojo, round(float(reg_p.get("umbral_amarillo", umbral_amarillo)), 2))
+        except (TypeError, ValueError):
+            pass
+        try:
+            dias_suf = max(0, int(reg_p.get("dias_suficiente", dias_suf)))
+        except (TypeError, ValueError):
+            pass
+        try:
+            dias_sur = max(0, int(reg_p.get("dias_surtir", dias_sur)))
+        except (TypeError, ValueError):
+            pass
+        try:
+            dias_baj = max(0, int(reg_p.get("dias_bajo", dias_baj)))
+        except (TypeError, ValueError):
+            pass
+
+    return {
+        "forzar_suficiente": forzar_suf,
+        "custom_activo": activo_custom,
+        "umbral_rojo": umbral_rojo,
+        "umbral_amarillo": umbral_amarillo,
+        "dias_suficiente": dias_suf,
+        "dias_surtir": dias_sur,
+        "dias_bajo": dias_baj,
     }
 
 
@@ -361,6 +426,14 @@ def normalizar_lotes_producto(prod):
             l["forzar_stock_suficiente"] = bool(l.get("forzar_stock_suficiente", forzar_suf))
 
     prod["forzar_stock_suficiente"] = forzar_suf
+    prod.setdefault("regla_stock_custom", {
+        "activo": False,
+        "umbral_rojo": UMBRAL_STOCK_ROJO_DEF,
+        "umbral_amarillo": UMBRAL_STOCK_AMARILLO_DEF,
+        "dias_suficiente": DIAS_COBERTURA_DEF,
+        "dias_surtir": 3,
+        "dias_bajo": 2,
+    })
     prod["lotes"] = lotes
     return prod
 
@@ -432,6 +505,9 @@ def normalizar_estructura_datos(datos):
     reglas_cfg.setdefault("dias_aviso_vencimiento", DIAS_AVISO_VENCIMIENTO_DEF)
     reglas_cfg.setdefault("umbral_stock_rojo", UMBRAL_STOCK_ROJO_DEF)
     reglas_cfg.setdefault("umbral_stock_amarillo", UMBRAL_STOCK_AMARILLO_DEF)
+    reglas_cfg.setdefault("dias_stock_suficiente", DIAS_COBERTURA_DEF)
+    reglas_cfg.setdefault("dias_aviso_surtir", 3)
+    reglas_cfg.setdefault("dias_stock_bajo", 2)
     cfg["reglas_inventario"] = reglas_cfg
 
     plantillas = cfg.get("plantillas")
@@ -456,6 +532,14 @@ def normalizar_estructura_datos(datos):
         p.setdefault("estado", "Buen estado")
         p.setdefault("categoria", "General")
         p.setdefault("forzar_stock_suficiente", False)
+        p.setdefault("regla_stock_custom", {
+            "activo": False,
+            "umbral_rojo": reglas_cfg["umbral_stock_rojo"],
+            "umbral_amarillo": reglas_cfg["umbral_stock_amarillo"],
+            "dias_suficiente": reglas_cfg["dias_stock_suficiente"],
+            "dias_surtir": reglas_cfg["dias_aviso_surtir"],
+            "dias_bajo": reglas_cfg["dias_stock_bajo"],
+        })
         if p["categoria"] not in datos["categorias"]:
             datos["categorias"].append(p["categoria"])
         if p["unidad"] not in cfg["unidades_medida"]:
@@ -513,6 +597,9 @@ def cargar_datos():
                 "dias_aviso_vencimiento": DIAS_AVISO_VENCIMIENTO_DEF,
                 "umbral_stock_rojo": UMBRAL_STOCK_ROJO_DEF,
                 "umbral_stock_amarillo": UMBRAL_STOCK_AMARILLO_DEF,
+                "dias_stock_suficiente": DIAS_COBERTURA_DEF,
+                "dias_aviso_surtir": 3,
+                "dias_stock_bajo": 2,
             },
             "plantilla_activa": "Plantilla Principal",
             "plantillas": {"Plantilla Principal": PLANTILLA_PRINCIPAL},
@@ -651,7 +738,28 @@ def clasificar_stock(
     umbral_rojo=UMBRAL_STOCK_ROJO_DEF,
     umbral_amarillo=UMBRAL_STOCK_AMARILLO_DEF,
     forzar_suficiente=False,
+    prod=None,
+    reglas_globales=None,
 ):
+    if prod is not None and reglas_globales is not None:
+        reg_p = obtener_regla_producto(prod, reglas_globales)
+        if reg_p["forzar_suficiente"]:
+            return "Stock suficiente"
+        cant = float(cantidad or 0.0)
+        u_rojo = float(reg_p["umbral_rojo"])
+        u_amarillo = float(reg_p["umbral_amarillo"])
+        if reg_p["custom_activo"]:
+            if cant <= u_rojo:
+                return "Poco producto"
+            if cant <= u_amarillo:
+                return "Por surtir pronto"
+            return "Stock suficiente"
+        if cant <= u_rojo:
+            return "Poco producto"
+        if cant <= u_amarillo:
+            return "Por surtir pronto"
+        return "Stock suficiente"
+
     if bool(forzar_suficiente):
         return "Stock suficiente"
     cant = float(cantidad or 0.0)
@@ -1039,7 +1147,6 @@ def aplicar_css_tema(modo_oscuro: bool, paleta: dict):
 
     div.st-key-btn_toggle_sidebar button,
     div.st-key-btn_badge_notif button,
-    div.st-key-btn_respaldo_top button,
     div.st-key-btn_alternar_tema button,
     div.st-key-btn_actualizar_nube button,
     div.st-key-btn_modo_rol button {{
@@ -1317,6 +1424,7 @@ def construir_notificaciones_urgentes(
     dias_aviso=DIAS_AVISO_VENCIMIENTO_DEF,
     umbral_rojo=UMBRAL_STOCK_ROJO_DEF,
     umbral_amarillo=UMBRAL_STOCK_AMARILLO_DEF,
+    reglas_globales=None,
 ):
     descartadas_set = set(descartadas or [])
     alertas = []
@@ -1325,12 +1433,18 @@ def construir_notificaciones_urgentes(
         prod_id = p.get("id", "")
         unidad_p = p.get("unidad", "Unidad")
         cant_num = float(p.get("cantidad", 0.0))
-        forzar_suf = bool(p.get("forzar_stock_suficiente", False))
+        reg_p = obtener_regla_producto(p, reglas_globales) if reglas_globales else {
+            "forzar_suficiente": bool(p.get("forzar_stock_suficiente", False)),
+            "umbral_rojo": umbral_rojo,
+            "umbral_amarillo": umbral_amarillo,
+        }
         nivel_stk = clasificar_stock(
             cant_num,
-            umbral_rojo=umbral_rojo,
-            umbral_amarillo=umbral_amarillo,
-            forzar_suficiente=forzar_suf,
+            umbral_rojo=reg_p["umbral_rojo"],
+            umbral_amarillo=reg_p["umbral_amarillo"],
+            forzar_suficiente=reg_p["forzar_suficiente"],
+            prod=p,
+            reglas_globales=reglas_globales,
         )
         cad_str = p.get("fecha_vencimiento", "") or "Sin fecha"
         dias_rest = calcular_dias_restantes(p.get("fecha_vencimiento", ""))
@@ -1379,14 +1493,14 @@ def construir_notificaciones_urgentes(
                 if nivel_stk == "Poco producto":
                     detalle_stk = (
                         f"Quedan {formatear_cantidad(cant_num, unidad_p)} en total "
-                        f"({fmt_num(umbral_rojo)} o menos). Conviene reponer pronto."
+                        f"({fmt_num(reg_p['umbral_rojo'])} o menos). Conviene reponer pronto."
                     )
                     estilo_stk = "Poco producto"
                     orden_stk = 1
                 else:
                     detalle_stk = (
                         f"Quedan {formatear_cantidad(cant_num, unidad_p)} en total "
-                        f"(hasta {fmt_num(umbral_amarillo)}). Ir planeando reposición."
+                        f"(hasta {fmt_num(reg_p['umbral_amarillo'])}). Ir planeando reposición."
                     )
                     estilo_stk = "Por surtir pronto"
                     orden_stk = 2
@@ -1435,6 +1549,9 @@ reglas_inv = obtener_reglas_inventario(datos)
 dias_aviso_act = reglas_inv["dias_aviso_vencimiento"]
 umbral_rojo_act = reglas_inv["umbral_stock_rojo"]
 umbral_amarillo_act = reglas_inv["umbral_stock_amarillo"]
+dias_suf_act = reglas_inv["dias_stock_suficiente"]
+dias_sur_act = reglas_inv["dias_aviso_surtir"]
+dias_baj_act = reglas_inv["dias_stock_bajo"]
 
 if "tema_inicializado" not in st.session_state:
     st.session_state["tema_app"] = datos.get("preferencia_tema", "oscuro")
@@ -1468,27 +1585,43 @@ alertas_activas = construir_notificaciones_urgentes(
     dias_aviso=dias_aviso_act,
     umbral_rojo=umbral_rojo_act,
     umbral_amarillo=umbral_amarillo_act,
+    reglas_globales=reglas_inv,
 )
 num_alertas = len(alertas_activas)
 
 if st.session_state["barra_lateral_abierta"]:
     with st.sidebar:
         st.markdown("### ☰ Menú lateral")
-        if st.button("Cerrar barra lateral", key="btn_cerrar_sidebar", use_container_width=True):
-            st.session_state["barra_lateral_abierta"] = False
-            st.session_state["claves_desbloqueadas"] = False
-            st.session_state["mostrar_login_editor"] = False
-            st.rerun()
-
-        st.divider()
-
-        if es_editor:
-            if st.button("👁️ Pasar a Lector", key="btn_modo_rol", use_container_width=True):
-                st.session_state["rol_acceso"] = "lector"
+        col_sb1, col_sb2 = st.columns(2)
+        with col_sb1:
+            if st.button("🔄 Actualizar", key="btn_actualizar_sidebar", use_container_width=True):
+                st.session_state["ultimo_respaldo_msg"] = "Datos actualizados."
+                st.session_state["ultimo_respaldo_ts"] = time.time()
+                st.rerun()
+        with col_sb2:
+            if st.button("Cerrar menú", key="btn_cerrar_sidebar", use_container_width=True):
                 st.session_state["barra_lateral_abierta"] = False
                 st.session_state["claves_desbloqueadas"] = False
                 st.session_state["mostrar_login_editor"] = False
                 st.rerun()
+
+        st.divider()
+
+        if es_editor:
+            col_ed_a, col_ed_b = st.columns(2)
+            with col_ed_a:
+                if st.button("💾 Respaldo", key="btn_respaldo_sidebar", use_container_width=True):
+                    nombre_resp, ruta_resp = crear_respaldo_json()
+                    st.session_state["ultimo_respaldo_msg"] = f"Respaldo guardado: {nombre_resp} (en {ruta_resp})"
+                    st.session_state["ultimo_respaldo_ts"] = time.time()
+                    st.rerun()
+            with col_ed_b:
+                if st.button("👁️ Pasar a Lector", key="btn_modo_rol", use_container_width=True):
+                    st.session_state["rol_acceso"] = "lector"
+                    st.session_state["barra_lateral_abierta"] = False
+                    st.session_state["claves_desbloqueadas"] = False
+                    st.session_state["mostrar_login_editor"] = False
+                    st.rerun()
 
             st.divider()
             opciones_radio_lat = [
@@ -1543,7 +1676,7 @@ if not es_editor or not st.session_state["barra_lateral_abierta"] or vista_later
     st.session_state["claves_desbloqueadas"] = False
 
 if es_editor:
-    col_menu_izq, col_badge_top, col_resp_top, col_tema_top = st.columns([1.8, 2.3, 1.5, 1.4], gap="small")
+    col_menu_izq, col_badge_top, col_tema_top = st.columns([1.8, 2.1, 1.5], gap="small")
     with col_menu_izq:
         etiqueta_menu_izq = "✕ Cerrar menú" if st.session_state["barra_lateral_abierta"] else "☰ Menú"
         if st.button(etiqueta_menu_izq, key="btn_toggle_sidebar", use_container_width=True):
@@ -1552,15 +1685,10 @@ if es_editor:
             st.rerun()
     with col_badge_top:
         tipo_badge = "primary" if num_alertas > 0 else "secondary"
-        etiqueta_badge = f"🔔 Pendientes  ● {num_alertas}" if num_alertas > 0 else "🔔 Pendientes  ○ 0"
+        etiqueta_badge = f"🔔 Pendientes ({num_alertas})" if num_alertas > 0 else "🔔 Pendientes (0)"
         if st.button(etiqueta_badge, key="btn_badge_notif", type=tipo_badge, use_container_width=True):
             st.session_state["pestana_activa"] = 6
             st.rerun()
-    with col_resp_top:
-        if st.button("💾 Respaldo", key="btn_respaldo_top", use_container_width=True):
-            nombre_resp, ruta_resp = crear_respaldo_json()
-            st.session_state["ultimo_respaldo_msg"] = f"Respaldo guardado: {nombre_resp} (en {ruta_resp})"
-            st.session_state["ultimo_respaldo_ts"] = time.time()
     with col_tema_top:
         texto_boton_tema = "☀️ Claro" if modo_oscuro else "🌙 Oscuro"
         if st.button(texto_boton_tema, key="btn_alternar_tema", use_container_width=True):
@@ -1650,6 +1778,8 @@ if not es_editor:
             umbral_rojo=umbral_rojo_act,
             umbral_amarillo=umbral_amarillo_act,
             forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
+            prod=p,
+            reglas_globales=reglas_inv,
         ) in ("Poco producto", "Por surtir pronto")
     )
     urgentes_lec = sum(1 for a in alertas_activas if a.get("_orden") == 1)
@@ -1675,6 +1805,8 @@ if not es_editor:
                 umbral_rojo=umbral_rojo_act,
                 umbral_amarillo=umbral_amarillo_act,
                 forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
+                prod=p,
+                reglas_globales=reglas_inv,
             )
             filas_lec.append({
                 "Producto": p["nombre"],
@@ -2021,13 +2153,13 @@ elif vista_lateral == "⚙️ Configuración":
 # ==============================================================================
 elif vista_lateral == etiqueta_ajustes_inv_menu:
     st.header("🛠️ Ajustes de inventario y alertas")
-    st.caption("Administra las unidades de medida, los días de aviso de caducidad, los umbrales de stock y los productos marcados manualmente como stock suficiente.")
+    st.caption("Configura las unidades de medida, los días de aviso y los rangos exactos para Stock suficiente, Por surtir pronto y Poco producto.")
 
     if st.session_state.get("msg_ajustes_inv"):
         st.success(st.session_state["msg_ajustes_inv"])
         st.session_state["msg_ajustes_inv"] = ""
 
-    st.subheader("1. Días de aviso de vencimiento y umbrales de stock")
+    st.subheader("1. Reglas generales de caducidad, stock y días")
     with st.form("form_reglas_inventario"):
         r1, r2, r3 = st.columns(3)
         dias_aviso_in = r1.number_input(
@@ -2038,21 +2170,50 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
             value=int(dias_aviso_act),
         )
         umbral_rojo_in = r2.number_input(
-            "Límite 'Poco producto' (≤ cantidad) *",
+            "Stock bajo: menor o igual a (cantidad) *",
             min_value=0.0,
             step=0.5,
             value=float(umbral_rojo_act),
             format="%.2f",
         )
         umbral_amarillo_in = r3.number_input(
-            "Límite 'Por surtir pronto' (≤ cantidad) *",
+            "Por surtir pronto: hasta (cantidad) *",
             min_value=0.0,
             step=0.5,
             value=float(umbral_amarillo_act),
             format="%.2f",
         )
 
-        guardar_reglas = st.form_submit_button("Guardar días de aviso y umbrales")
+        d1, d2, d3 = st.columns(3)
+        dias_suf_in = d1.number_input(
+            "Días de stock suficiente (mayor que)",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(dias_suf_act),
+        )
+        dias_sur_in = d2.number_input(
+            "Días de aviso para surtir",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(dias_sur_act),
+        )
+        dias_baj_in = d3.number_input(
+            "Días de stock bajo (menor o igual que)",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(dias_baj_act),
+        )
+
+        st.caption(
+            f"Resumen general: **≤ {fmt_num(umbral_rojo_in)}** = Poco producto · "
+            f"**{fmt_num(umbral_rojo_in)} a {fmt_num(umbral_amarillo_in)}** = Por surtir pronto · "
+            f"**> {fmt_num(umbral_amarillo_in)}** = Stock suficiente (referencia días: > {dias_suf_in} suficiente / {dias_sur_in} surtir / ≤ {dias_baj_in} bajo)."
+        )
+
+        guardar_reglas = st.form_submit_button("Guardar reglas generales")
         if guardar_reglas:
             u_rojo_limpio = max(0.0, round(float(umbral_rojo_in), 2))
             u_amarillo_limpio = max(u_rojo_limpio, round(float(umbral_amarillo_in), 2))
@@ -2060,9 +2221,12 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                 "dias_aviso_vencimiento": int(dias_aviso_in),
                 "umbral_stock_rojo": u_rojo_limpio,
                 "umbral_stock_amarillo": u_amarillo_limpio,
+                "dias_stock_suficiente": int(dias_suf_in),
+                "dias_aviso_surtir": int(dias_sur_in),
+                "dias_stock_bajo": int(dias_baj_in),
             }
             guardar_datos(datos)
-            st.session_state["msg_ajustes_inv"] = "Reglas de caducidad y stock guardadas correctamente."
+            st.session_state["msg_ajustes_inv"] = "Reglas generales guardadas correctamente."
             st.rerun()
 
     st.divider()
@@ -2121,12 +2285,14 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
             st.caption("Siempre debe quedar al menos una unidad de medida activa.")
 
     st.divider()
-    st.subheader("3. Marcar productos como 'Stock suficiente' (productos caros o de baja rotación)")
-    st.caption("Útil cuando compras poca cantidad de un producto caro o de lenta venta y no quieres que te marque alerta de stock bajo.")
+    st.subheader("3. Regla personalizada y 'Stock suficiente' por producto")
+    st.caption(
+        "Elige un producto para marcarlo siempre como **Stock suficiente** o para definir en qué cantidad/días es **Stock suficiente**, **Por surtir pronto** y **Poco producto**."
+    )
 
     if datos["productos"]:
         opciones_forzar_stk = {
-            f"{p['nombre']} | Disp: {formatear_cantidad(float(p.get('cantidad', 0.0)), p.get('unidad', unidades_disponibles[0]))} | Actual: {clasificar_stock(float(p.get('cantidad', 0.0)), umbral_rojo=umbral_rojo_act, umbral_amarillo=umbral_amarillo_act, forzar_suficiente=bool(p.get('forzar_stock_suficiente', False)))}": p["id"]
+            f"{p['nombre']} | Disp: {formatear_cantidad(float(p.get('cantidad', 0.0)), p.get('unidad', unidades_disponibles[0]))} | Actual: {clasificar_stock(float(p.get('cantidad', 0.0)), umbral_rojo=umbral_rojo_act, umbral_amarillo=umbral_amarillo_act, forzar_suficiente=bool(p.get('forzar_stock_suficiente', False)), prod=p, reglas_globales=reglas_inv)}": p["id"]
             for p in datos["productos"]
         }
         sel_forzar_label = st.selectbox(
@@ -2136,23 +2302,80 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
         )
         prod_forzar = next(p for p in datos["productos"] if p["id"] == opciones_forzar_stk[sel_forzar_label])
         normalizar_lotes_producto(prod_forzar)
+        reg_p_act = obtener_regla_producto(prod_forzar, reglas_inv)
 
         estado_forzado_actual = bool(prod_forzar.get("forzar_stock_suficiente", False))
         marcar_suficiente = st.checkbox(
-            "Marcar siempre como 'Stock suficiente' (ignorar alerta de stock bajo para este producto)",
+            "Marcar siempre como 'Stock suficiente' (sin alerta de stock bajo)",
             value=estado_forzado_actual,
             key=f"chk_forzar_suf_{prod_forzar['id']}",
         )
-        if st.button("Guardar estado de stock del producto", key="btn_guardar_forzar_stock"):
+        activar_custom_p = st.checkbox(
+            "Configurar cantidades y días propios para este producto (Stock suficiente / Por surtir / Stock bajo)",
+            value=bool(reg_p_act["custom_activo"]),
+            key=f"chk_custom_p_{prod_forzar['id']}",
+        )
+
+        p_c1, p_c2, p_c3 = st.columns(3)
+        u_rojo_p = p_c1.number_input(
+            "Stock bajo: menor o igual a",
+            min_value=0.0,
+            step=0.5,
+            value=float(reg_p_act["umbral_rojo"]),
+            format="%.2f",
+            key=f"num_urojo_p_{prod_forzar['id']}",
+        )
+        u_amarillo_p = p_c2.number_input(
+            "Por surtir: hasta cantidad",
+            min_value=0.0,
+            step=0.5,
+            value=float(reg_p_act["umbral_amarillo"]),
+            format="%.2f",
+            key=f"num_uamar_p_{prod_forzar['id']}",
+        )
+        d_suf_p = p_c3.number_input(
+            "Stock suficiente: mayor a (días)",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(reg_p_act["dias_suficiente"]),
+            key=f"num_dsuf_p_{prod_forzar['id']}",
+        )
+
+        p_d1, p_d2 = st.columns(2)
+        d_sur_p = p_d1.number_input(
+            "Aviso para surtir: en (días)",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(reg_p_act["dias_surtir"]),
+            key=f"num_dsur_p_{prod_forzar['id']}",
+        )
+        d_baj_p = p_d2.number_input(
+            "Stock bajo: menor o igual a (días)",
+            min_value=0,
+            max_value=365,
+            step=1,
+            value=int(reg_p_act["dias_bajo"]),
+            key=f"num_dbaj_p_{prod_forzar['id']}",
+        )
+
+        if st.button("Guardar regla de stock del producto", key="btn_guardar_forzar_stock"):
+            u_r_lim = max(0.0, round(float(u_rojo_p), 2))
+            u_a_lim = max(u_r_lim, round(float(u_amarillo_p), 2))
             prod_forzar["forzar_stock_suficiente"] = bool(marcar_suficiente)
+            prod_forzar["regla_stock_custom"] = {
+                "activo": bool(activar_custom_p),
+                "umbral_rojo": u_r_lim,
+                "umbral_amarillo": u_a_lim,
+                "dias_suficiente": int(d_suf_p),
+                "dias_surtir": int(d_sur_p),
+                "dias_bajo": int(d_baj_p),
+            }
             for l in prod_forzar.get("lotes", []):
                 l["forzar_stock_suficiente"] = bool(marcar_suficiente)
             guardar_datos(datos)
-            st.session_state["msg_ajustes_inv"] = (
-                f"'{prod_forzar['nombre']}' marcado como Stock suficiente."
-                if marcar_suficiente
-                else f"'{prod_forzar['nombre']}' volvió a calcularse según cantidad y umbrales."
-            )
+            st.session_state["msg_ajustes_inv"] = f"Regla de stock guardada para '{prod_forzar['nombre']}'."
             st.rerun()
     else:
         st.info("No hay productos registrados todavía.")
@@ -2536,6 +2759,14 @@ else:
                         "estado": "Buen estado",
                         "fecha_registro": fecha_hoy_str,
                         "forzar_stock_suficiente": bool(marcar_suf_alta),
+                        "regla_stock_custom": {
+                            "activo": False,
+                            "umbral_rojo": umbral_rojo_act,
+                            "umbral_amarillo": umbral_amarillo_act,
+                            "dias_suficiente": dias_suf_act,
+                            "dias_surtir": dias_sur_act,
+                            "dias_bajo": dias_baj_act,
+                        },
                         "lotes": [{
                             "id_lote": f"lote_{prod_id}",
                             "cantidad": cant_limpia,
@@ -2653,6 +2884,8 @@ else:
                     umbral_rojo=umbral_rojo_act,
                     umbral_amarillo=umbral_amarillo_act,
                     forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
+                    prod=p,
+                    reglas_globales=reglas_inv,
                 )
                 filas_detalle.append({
                     "ID": p["id"],
@@ -2783,6 +3016,8 @@ else:
                     umbral_rojo=umbral_rojo_act,
                     umbral_amarillo=umbral_amarillo_act,
                     forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
+                    prod=p,
+                    reglas_globales=reglas_inv,
                 )
                 filas_estado.append({
                     "Producto": p["nombre"],
@@ -2896,6 +3131,8 @@ else:
                     umbral_rojo=umbral_rojo_act,
                     umbral_amarillo=umbral_amarillo_act,
                     forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
+                    prod=p,
+                    reglas_globales=reglas_inv,
                 )
                 if nivel_stk in ("Poco producto", "Por surtir pronto"):
                     productos_por_reponer.append(p["nombre"])
@@ -3109,6 +3346,14 @@ else:
                             "estado": "Buen estado",
                             "fecha_registro": fecha_hoy_str,
                             "forzar_stock_suficiente": bool(forzar_suf_comp),
+                            "regla_stock_custom": {
+                                "activo": False,
+                                "umbral_rojo": umbral_rojo_act,
+                                "umbral_amarillo": umbral_amarillo_act,
+                                "dias_suficiente": dias_suf_act,
+                                "dias_surtir": dias_sur_act,
+                                "dias_bajo": dias_baj_act,
+                            },
                             "lotes": [{
                                 "id_lote": f"lote_{prod_id}",
                                 "cantidad": cant_c,
