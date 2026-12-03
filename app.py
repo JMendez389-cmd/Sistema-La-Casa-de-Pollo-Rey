@@ -1068,7 +1068,7 @@ def aplicar_css_tema(modo_oscuro: bool, paleta: dict):
     }}
     .stCaption {{
         color: {cap_color} !important;
-        font-size: 0.88rem !important;
+        font-size: 0.9rem !important;
         font-family: 'Inter', sans-serif !important;
     }}
 
@@ -1143,12 +1143,12 @@ def aplicar_css_tema(modo_oscuro: bool, paleta: dict):
     div.st-key-btn_badge_notif button,
     div.st-key-btn_alternar_tema button,
     div.st-key-btn_actualizar_nube button {{
-        min-height: 29px !important;
-        height: 29px !important;
-        max-height: 29px !important;
-        border-radius: 9px !important;
-        padding: 2px 7px !important;
-        box-shadow: 0 2px 0 rgba(9, 34, 84, 0.75) !important;
+        min-height: 40px !important;
+        height: auto !important;
+        max-height: none !important;
+        border-radius: 10px !important;
+        padding: 0.38rem 0.75rem !important;
+        box-shadow: 0 3px 0 rgba(9, 34, 84, 0.75) !important;
     }}
     div.st-key-btn_toggle_sidebar button p,
     div.st-key-btn_toggle_sidebar button span,
@@ -1158,8 +1158,9 @@ def aplicar_css_tema(modo_oscuro: bool, paleta: dict):
     div.st-key-btn_alternar_tema button span,
     div.st-key-btn_actualizar_nube button p,
     div.st-key-btn_actualizar_nube button span {{
-        font-size: 0.74rem !important;
-        line-height: 1.0 !important;
+        font-size: 0.86rem !important;
+        font-weight: 700 !important;
+        line-height: 1.15 !important;
         white-space: nowrap !important;
     }}
 
@@ -1674,7 +1675,7 @@ if not es_editor or not st.session_state["barra_lateral_abierta"] or vista_later
     st.session_state["claves_desbloqueadas"] = False
 
 if es_editor:
-    col_menu_izq, col_badge_top, col_tema_top, _ = st.columns([1.15, 1.35, 1.05, 4.45], gap="small")
+    col_menu_izq, _, col_badge_top, col_tema_top = st.columns([1.45, 5.1, 1.95, 1.5], gap="small")
     with col_menu_izq:
         etiqueta_menu_izq = "✕ Menú" if st.session_state["barra_lateral_abierta"] else "☰ Menú"
         if st.button(etiqueta_menu_izq, key="btn_toggle_sidebar", use_container_width=True):
@@ -1683,12 +1684,12 @@ if es_editor:
             st.rerun()
     with col_badge_top:
         tipo_badge = "primary" if num_alertas > 0 else "secondary"
-        etiqueta_badge = f"🔔 ({num_alertas})" if num_alertas > 0 else "🔔 (0)"
+        etiqueta_badge = f"🔔 Notificaciones ({num_alertas})"
         if st.button(etiqueta_badge, key="btn_badge_notif", type=tipo_badge, use_container_width=True):
             st.session_state["pestana_activa"] = 6
             st.rerun()
     with col_tema_top:
-        texto_boton_tema = "☀️" if modo_oscuro else "🌙"
+        texto_boton_tema = "☀️ Claro" if modo_oscuro else "🌙 Oscuro"
         if st.button(texto_boton_tema, key="btn_alternar_tema", use_container_width=True):
             nuevo_tema = "claro" if modo_oscuro else "oscuro"
             st.session_state["tema_app"] = nuevo_tema
@@ -1696,7 +1697,7 @@ if es_editor:
             guardar_datos(datos)
             st.rerun()
 else:
-    col_menu_lec, col_act_lec, col_tema_lec, col_lec_info, _ = st.columns([1.1, 1.25, 0.95, 2.5, 2.2], gap="small")
+    col_menu_lec, col_lec_info, col_act_lec, col_tema_lec = st.columns([1.45, 5.1, 1.65, 1.8], gap="small")
     with col_menu_lec:
         etiqueta_menu_lec = "✕ Menú" if st.session_state["barra_lateral_abierta"] else "☰ Menú"
         if st.button(etiqueta_menu_lec, key="btn_toggle_sidebar", use_container_width=True):
@@ -1704,17 +1705,17 @@ else:
             if not st.session_state["barra_lateral_abierta"]:
                 st.session_state["mostrar_login_editor"] = False
             st.rerun()
-    with col_act_lec:
-        if st.button("🔄 Act.", key="btn_actualizar_nube", use_container_width=True):
-            st.rerun()
-    with col_tema_lec:
-        texto_boton_tema = "☀️" if modo_oscuro else "🌙"
-        if st.button(texto_boton_tema, key="btn_alternar_tema", use_container_width=True):
-            st.session_state["tema_app"] = "claro" if modo_oscuro else "oscuro"
-            st.rerun()
     with col_lec_info:
         estado_nube_txt = "Nube" if nube_configurada() else "Local"
         st.caption(f"👁️ **Modo Lector** · {estado_nube_txt}")
+    with col_act_lec:
+        if st.button("🔄 Actualizar", key="btn_actualizar_nube", use_container_width=True):
+            st.rerun()
+    with col_tema_lec:
+        texto_boton_tema = "☀️ Claro" if modo_oscuro else "🌙 Oscuro"
+        if st.button(texto_boton_tema, key="btn_alternar_tema", use_container_width=True):
+            st.session_state["tema_app"] = "claro" if modo_oscuro else "oscuro"
+            st.rerun()
 
 if st.session_state.get("error_nube_msg"):
     st.warning(st.session_state["error_nube_msg"])
