@@ -150,7 +150,7 @@ def obtener_cliente_sheets():
         "client_email": nube_cfg["client_email"],
         "client_id": nube_cfg.get("client_id", ""),
         "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-        "token_uri": "https://oauth2.google.com/token",
+        "token_uri": "https://oauth2.googleapis.com/token",
     }
     creds = Credentials.from_service_account_info(info_cuenta, scopes=scopes)
     cliente = gspread.authorize(creds)
@@ -458,7 +458,6 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
     if not es_equiv or u_ped_low == u_pri_low:
         return descontar_de_lotes(prod, pedida)
 
-    # Venta en unidad menor (ej. Libras) cuando existe equivalencia en unidad principal (ej. Bolsas)
     restante_men = pedida
     fechas_usadas = []
 
@@ -470,7 +469,6 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
         )
     )
 
-    # 1) Primero descontar de lotes que ya estén en unidad menor
     for lote in lotes_ordenados:
         if restante_men <= 0:
             break
@@ -482,7 +480,6 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
                 restante_men = round(restante_men - tomado, 4)
                 fechas_usadas.append(lote.get("fecha_vencimiento", "") or "Sin fecha")
 
-    # 2) Si aún falta en unidad menor, abrir/descontar lotes en unidad principal
     for lote in lotes_ordenados:
         if restante_men <= 0:
             break
@@ -511,7 +508,7 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
 def normalizar_lotes_producto(prod):
     unidad = prod.get("unidad", "Unidad")
     cant_total = round(float(prod.get("cantidad", 0.0)), 2)
-    fecha_venc = prod.get("fecha_vencimiento", "")
+    fecha_venc = str(prod.get("fecha_vencimiento") or "").strip()
     fecha_reg = prod.get("fecha_registro", date.today().strftime("%Y-%m-%d"))
     estado_prod = prod.get("estado", "Buen estado")
     forzar_suf = bool(prod.get("forzar_stock_suficiente", False))
@@ -519,7 +516,11 @@ def normalizar_lotes_producto(prod):
     lotes = prod.get("lotes")
     if not isinstance(lotes, list):
         lotes = []
-    if not lotes and cant_total > 0:
+
+    if cant_total <= 0:
+        lotes = []
+        fecha_venc = ""
+    elif not lotes and cant_total > 0:
         lotes = [{
             "id_lote": f"lote_ini_{prod.get('id', datetime.now().strftime('%H%M%S%f'))}",
             "cantidad": cant_total,
@@ -535,12 +536,13 @@ def normalizar_lotes_producto(prod):
             l.setdefault("id_lote", f"lote_{idx}_{datetime.now().strftime('%H%M%S%f')}")
             l["cantidad"] = round(float(l.get("cantidad", 0.0)), 2)
             l.setdefault("unidad", unidad)
-            l.setdefault("fecha_vencimiento", fecha_venc)
+            l["fecha_vencimiento"] = str(l.get("fecha_vencimiento") or "").strip()
             l.setdefault("fecha_ingreso", fecha_reg)
             l.setdefault("estado", estado_prod)
             l.setdefault("origen", "Compra")
             l["forzar_stock_suficiente"] = bool(l.get("forzar_stock_suficiente", forzar_suf))
 
+    prod["fecha_vencimiento"] = fecha_venc
     prod["forzar_stock_suficiente"] = forzar_suf
     prod.setdefault("unidad_menor", "")
     try:
@@ -576,11 +578,20 @@ def sincronizar_resumen_producto(prod):
     )
     prod["cantidad"] = round(total_pri, 2)
 
+    if prod["cantidad"] <= 0 and not lotes_activos:
+        prod["fecha_vencimiento"] = ""
+        prod["estado"] = "Buen estado"
+        return
+
     fechas_validas = [
-        l.get("fecha_vencimiento", "") for l in lotes_activos if l.get("fecha_vencimiento")
+        str(l.get("fecha_vencimiento") or "").strip()
+        for l in lotes_activos
+        if str(l.get("fecha_vencimiento") or "").strip()
     ]
     if fechas_validas:
         prod["fecha_vencimiento"] = min(fechas_validas)
+    else:
+        prod["fecha_vencimiento"] = ""
 
     if any(l.get("estado") == "Mal estado" for l in lotes_activos):
         prod["estado"] = "Mal estado"
@@ -745,16 +756,33 @@ def cargar_datos():
         try:
             datos_nube = leer_datos_nube()
             if isinstance(datos_nube, dict):
-                return normalizar_estructura_datos(datos_nube)
+                normalizados = normalizar_estructura_datos(datos_nube)
+                st.session_state["cache_datos_nube"] = normalizados
+                st.session_state["nube_lectura_ok"] = True
+                st.session_state["error_nube_msg"] = ""
+                return normalizados
+
+            st.session_state["nube_lectura_ok"] = True
+            if isinstance(st.session_state.get("cache_datos_nube"), dict):
+                return st.session_state["cache_datos_nube"]
             if os.path.exists(ARCHIVO_DATOS):
                 with open(ARCHIVO_DATOS, "r", encoding="utf-8") as f:
-                    datos_loc = normalizar_estructura_datos(json.load(f))
-                escribir_datos_nube(datos_loc)
-                return datos_loc
-            escribir_datos_nube(datos_iniciales)
+                    return normalizar_estructura_datos(json.load(f))
             return datos_iniciales
         except Exception as e:
+            st.session_state["nube_lectura_ok"] = False
             st.session_state["error_nube_msg"] = f"Nube: {e}"
+            if isinstance(st.session_state.get("cache_datos_nube"), dict):
+                return st.session_state["cache_datos_nube"]
+            if os.path.exists(ARCHIVO_DATOS):
+                try:
+                    with open(ARCHIVO_DATOS, "r", encoding="utf-8") as f:
+                        datos_loc = normalizar_estructura_datos(json.load(f))
+                    if datos_loc.get("productos") or datos_loc.get("ventas") or datos_loc.get("compras"):
+                        return datos_loc
+                except Exception:
+                    pass
+            return datos_iniciales
 
     if not os.path.exists(ARCHIVO_DATOS):
         guardar_datos(datos_iniciales)
@@ -769,11 +797,18 @@ def cargar_datos():
 def guardar_datos(datos):
     normalizar_estructura_datos(datos)
     if nube_configurada():
-        try:
-            escribir_datos_nube(datos)
-            st.session_state["error_nube_msg"] = ""
-        except Exception as e:
-            st.session_state["error_nube_msg"] = f"Nube: {e}"
+        if st.session_state.get("nube_lectura_ok", True):
+            try:
+                escribir_datos_nube(datos)
+                st.session_state["cache_datos_nube"] = datos
+                st.session_state["error_nube_msg"] = ""
+            except Exception as e:
+                st.session_state["error_nube_msg"] = f"Nube: {e}"
+        else:
+            st.session_state["error_nube_msg"] = (
+                "No se guardó en la nube porque falló la conexión inicial; "
+                "revisa Secrets o reinicia la app antes de hacer cambios."
+            )
     try:
         with open(ARCHIVO_DATOS, "w", encoding="utf-8") as f:
             json.dump(datos, f, indent=4, ensure_ascii=False)
@@ -837,7 +872,10 @@ def formatear_cantidad(cantidad, unidad):
 def clasificar_vencimiento_lote(lote, fallback_estado="Buen estado", dias_aviso=DIAS_AVISO_VENCIMIENTO_DEF):
     if lote.get("estado", fallback_estado) == "Mal estado":
         return "Vencido / Mal estado"
-    dias = calcular_dias_restantes(lote.get("fecha_vencimiento", ""))
+    fecha_str = str(lote.get("fecha_vencimiento") or "").strip()
+    if not fecha_str:
+        return "Sin fecha"
+    dias = calcular_dias_restantes(fecha_str)
     if dias is None:
         return "Sin fecha"
     if dias < 0:
@@ -851,12 +889,12 @@ def clasificar_vencimiento(prod, dias_aviso=DIAS_AVISO_VENCIMIENTO_DEF):
     normalizar_lotes_producto(prod)
     lotes_activos = [l for l in prod["lotes"] if float(l.get("cantidad", 0.0)) > 0]
     if not lotes_activos:
-        lotes_activos = prod["lotes"]
-
-    if not lotes_activos:
         if prod.get("estado") == "Mal estado":
             return "Vencido / Mal estado"
-        dias = calcular_dias_restantes(prod.get("fecha_vencimiento", ""))
+        fecha_str = str(prod.get("fecha_vencimiento") or "").strip()
+        if not fecha_str:
+            return "Sin fecha"
+        dias = calcular_dias_restantes(fecha_str)
         if dias is None:
             return "Sin fecha"
         if dias < 0:
@@ -2018,6 +2056,63 @@ if not es_editor:
                 """,
                 unsafe_allow_html=True,
             )
+
+        # Desplegable en Modo Lector para ver los lotes de un producto
+        st.divider()
+        st.subheader("Lotes por producto")
+        opciones_lotes_lec = {
+            f"{p['nombre']} · {formatear_cantidad_completa(p)}": p["id"]
+            for p in datos["productos"]
+        }
+        sel_lote_lec_label = st.selectbox(
+            "Seleccionar producto para ver lotes",
+            list(opciones_lotes_lec.keys()),
+            key="sel_lotes_lector",
+        )
+        prod_lote_lec = next(p for p in datos["productos"] if p["id"] == opciones_lotes_lec[sel_lote_lec_label])
+        normalizar_lotes_producto(prod_lote_lec)
+        unidad_lote_lec = prod_lote_lec.get("unidad", unidades_disponibles[0])
+        lotes_lote_lec = [l for l in prod_lote_lec["lotes"] if float(l.get("cantidad", 0.0)) > 0]
+
+        fechas_lec_lotes = [l.get("fecha_vencimiento", "") for l in lotes_lote_lec if l.get("fecha_vencimiento")]
+        prox_cad_lec = min(fechas_lec_lotes) if fechas_lec_lotes else "Sin fecha"
+        ult_ent_lec = max((l.get("fecha_ingreso", "") for l in lotes_lote_lec if l.get("fecha_ingreso")), default=prod_lote_lec.get("fecha_registro", "N/A"))
+
+        ll1, ll2, ll3 = st.columns(3)
+        with ll1:
+            tarjeta_metrica("Total acumulado", formatear_cantidad_completa(prod_lote_lec), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with ll2:
+            tarjeta_metrica("Próxima caducidad", prox_cad_lec, modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with ll3:
+            tarjeta_metrica("Última entrada", ult_ent_lec, modo_oscuro=modo_oscuro, paleta=paleta_activa)
+
+        if lotes_lote_lec:
+            filas_ll = []
+            for idx_ll, l in enumerate(
+                sorted(lotes_lote_lec, key=lambda x: (x.get("fecha_vencimiento") or "9999-12-31", x.get("fecha_ingreso") or "")),
+                start=1,
+            ):
+                sit_ll = clasificar_vencimiento_lote(l, prod_lote_lec.get("estado", "Buen estado"), dias_aviso=dias_aviso_act)
+                dias_ll = calcular_dias_restantes(l.get("fecha_vencimiento", ""))
+                filas_ll.append({
+                    "Lote": f"Lote #{idx_ll}",
+                    "Cantidad": formatear_cantidad(float(l.get("cantidad", 0.0)), l.get("unidad", unidad_lote_lec)),
+                    "Entrada": l.get("fecha_ingreso", ""),
+                    "Caducidad": l.get("fecha_vencimiento", "") or "Sin fecha",
+                    "Días": dias_ll if dias_ll is not None else "-",
+                    "Situación": sit_ll,
+                })
+            renderizar_tabla_moderna(pd.DataFrame(filas_ll), modo_oscuro=modo_oscuro, enumerar=True)
+        else:
+            st.markdown(
+                """
+                <div class="cuadro-vacio">
+                    <p class="cuadro-vacio-titulo">Sin lotes activos</p>
+                    <p class="cuadro-vacio-desc">Este producto no tiene existencia ni lotes registrados actualmente.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
     else:
         st.markdown(
             """
@@ -2567,10 +2662,12 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
         )
         if activar_fechas_ajustes:
             af1, af2, af3 = st.columns([1.8, 1.5, 1.2])
+            sin_cad_aj = af1.checkbox("Sin fecha de caducidad", key=f"sin_cad_aj_{prod_f_obj['id']}")
             fecha_aj_in = af1.date_input(
                 "Fecha de vencimiento",
                 value=date.today() + timedelta(days=15),
                 key=f"fecha_aj_{prod_f_obj['id']}",
+                disabled=sin_cad_aj,
             )
             cant_aj_in = af2.number_input(
                 f"Cantidad ({unidad_f})",
@@ -2587,10 +2684,10 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                     if c_aj_lim <= 0:
                         st.warning("La cantidad debe ser mayor a 0.")
                     else:
-                        f_aj_str = fecha_aj_in.strftime("%Y-%m-%d")
+                        f_aj_str = "" if sin_cad_aj else fecha_aj_in.strftime("%Y-%m-%d")
                         fecha_hoy_str = date.today().strftime("%Y-%m-%d")
                         lote_ex = next(
-                            (l for l in prod_f_obj["lotes"] if l.get("fecha_vencimiento") == f_aj_str and str(l.get("unidad") or unidad_f).lower() == unidad_f.lower()),
+                            (l for l in prod_f_obj["lotes"] if str(l.get("fecha_vencimiento") or "") == f_aj_str and str(l.get("unidad") or unidad_f).lower() == unidad_f.lower()),
                             None,
                         )
                         if lote_ex:
@@ -2609,7 +2706,7 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                             })
                         sincronizar_resumen_producto(prod_f_obj)
                         guardar_datos(datos)
-                        st.session_state["msg_ajustes_inv"] = f"Agregados {formatear_cantidad(c_aj_lim, unidad_f)} con vencimiento {f_aj_str} a {prod_f_obj['nombre']}."
+                        st.session_state["msg_ajustes_inv"] = f"Agregados {formatear_cantidad(c_aj_lim, unidad_f)} ({f_aj_str or 'Sin fecha'}) a {prod_f_obj['nombre']}."
                         st.rerun()
     else:
         st.info("No hay productos registrados.")
@@ -2958,6 +3055,7 @@ else:
             st.session_state["alta_uni_men_sel"] = "Libra" if "Libra" in unidades_disponibles else unidades_disponibles[0]
             st.session_state["alta_factor_num"] = 1.0
             st.session_state["alta_precio_men_num"] = 0.0
+            st.session_state["alta_sin_caducidad"] = False
             st.session_state["alta_fecha_venc"] = date.today() + timedelta(days=15)
             st.session_state["alta_multi_fechas"] = False
             st.session_state["alta_lotes_extra"] = []
@@ -2992,7 +3090,23 @@ else:
             factor_alta = eq2.number_input(f"¿Cuántas {uni_men_alta} trae 1 {unidad}?", min_value=0.0, step=0.5, key="alta_factor_num", format="%.2f")
             precio_men_alta = eq3.number_input(f"Precio por {uni_men_alta} (opcional)", min_value=0.0, step=0.5, key="alta_precio_men_num", format="%.2f")
 
-        fecha_venc = st.date_input("Fecha de caducidad", value=date.today() + timedelta(days=15), key="alta_fecha_venc")
+        sin_existencia_previa_alta = round(float(cantidad), 2) <= 0 and not (
+            st.session_state.get("alta_multi_fechas")
+            and sum(float(x.get("cantidad", 0.0)) for x in st.session_state.get("alta_lotes_extra", [])) > 0
+        )
+
+        if sin_existencia_previa_alta:
+            sin_caducidad_alta = True
+            st.caption("Sin existencia inicial (cantidad 0): no se asigna fecha de caducidad hasta que tenga existencia.")
+            fecha_venc = st.date_input("Fecha de caducidad", value=date.today() + timedelta(days=15), key="alta_fecha_venc", disabled=True)
+        else:
+            sin_caducidad_alta = st.checkbox("Sin fecha de caducidad", key="alta_sin_caducidad")
+            fecha_venc = st.date_input(
+                "Fecha de caducidad",
+                value=date.today() + timedelta(days=15),
+                key="alta_fecha_venc",
+                disabled=sin_caducidad_alta,
+            )
 
         multi_fechas_alta = st.checkbox(
             "Múltiple selección de fecha de caducidad",
@@ -3000,7 +3114,7 @@ else:
         )
         if multi_fechas_alta:
             col_le1, col_le2, col_le3 = st.columns([1.8, 1.5, 1.2])
-            fecha_extra_in = col_le1.date_input("Fecha de caducidad", value=date.today() + timedelta(days=30), key="alta_extra_fecha_in")
+            fecha_extra_in = col_le1.date_input("Fecha de caducidad", value=date.today() + timedelta(days=30), key="alta_extra_fecha_in", disabled=sin_caducidad_alta)
             cant_extra_in = col_le2.number_input("Cantidad", min_value=0.0, step=1.0, value=0.0, format="%.2f", key="alta_extra_cant_in")
             with col_le3:
                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
@@ -3008,7 +3122,7 @@ else:
                     if float(cant_extra_in) > 0:
                         st.session_state["alta_lotes_extra"].append({
                             "cantidad": round(float(cant_extra_in), 2),
-                            "fecha_vencimiento": fecha_extra_in.strftime("%Y-%m-%d"),
+                            "fecha_vencimiento": "" if sin_caducidad_alta else fecha_extra_in.strftime("%Y-%m-%d"),
                         })
                         st.rerun()
                     else:
@@ -3018,7 +3132,7 @@ else:
                 for idx_ex, lex in enumerate(st.session_state["alta_lotes_extra"]):
                     col_ex_txt, col_ex_btn = st.columns([3.5, 1.0])
                     col_ex_txt.caption(
-                        f"{lex['fecha_vencimiento']} · {formatear_cantidad(lex['cantidad'], unidad)}"
+                        f"{lex['fecha_vencimiento'] or 'Sin fecha'} · {formatear_cantidad(lex['cantidad'], unidad)}"
                     )
                     if col_ex_btn.button("Quitar", key=f"btn_quitar_alta_lote_{idx_ex}"):
                         st.session_state["alta_lotes_extra"].pop(idx_ex)
@@ -3071,40 +3185,44 @@ else:
             else:
                 cat_final = categoria if categoria in categorias_disponibles else "General"
                 precio_limpio = float(precio)
-                fecha_venc_1_str = fecha_venc.strftime("%Y-%m-%d")
                 fecha_hoy_str = date.today().strftime("%Y-%m-%d")
                 prod_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
+
+                sin_existencia_alta = cant_total_alta <= 0
+                sin_fecha_efectiva = sin_existencia_alta or bool(sin_caducidad_alta)
+                fecha_venc_1_str = "" if sin_fecha_efectiva else fecha_venc.strftime("%Y-%m-%d")
 
                 forzar_final_alta = bool(marcar_suf_alta and not activar_custom_alta)
                 u_r_lim = max(0.0, round(float(u_rojo_alta), 2))
                 u_a_lim = max(u_r_lim, round(float(u_amarillo_alta), 2))
 
                 lotes_lista = []
-                if cant_1 > 0:
-                    lotes_lista.append({
-                        "id_lote": f"lote_{prod_id}_1",
-                        "cantidad": cant_1,
-                        "unidad": unidad,
-                        "fecha_vencimiento": fecha_venc_1_str,
-                        "fecha_ingreso": fecha_hoy_str,
-                        "estado": "Buen estado",
-                        "origen": "Inicial",
-                        "forzar_stock_suficiente": forzar_final_alta,
-                    })
-                for idx_ex, lex in enumerate(lotes_extra_validos, start=2):
-                    lotes_lista.append({
-                        "id_lote": f"lote_{prod_id}_{idx_ex}",
-                        "cantidad": round(float(lex["cantidad"]), 2),
-                        "unidad": unidad,
-                        "fecha_vencimiento": lex["fecha_vencimiento"],
-                        "fecha_ingreso": fecha_hoy_str,
-                        "estado": "Buen estado",
-                        "origen": "Inicial",
-                        "forzar_stock_suficiente": forzar_final_alta,
-                    })
+                if not sin_existencia_alta:
+                    if cant_1 > 0:
+                        lotes_lista.append({
+                            "id_lote": f"lote_{prod_id}_1",
+                            "cantidad": cant_1,
+                            "unidad": unidad,
+                            "fecha_vencimiento": fecha_venc_1_str,
+                            "fecha_ingreso": fecha_hoy_str,
+                            "estado": "Buen estado",
+                            "origen": "Inicial",
+                            "forzar_stock_suficiente": forzar_final_alta,
+                        })
+                    for idx_ex, lex in enumerate(lotes_extra_validos, start=2):
+                        lotes_lista.append({
+                            "id_lote": f"lote_{prod_id}_{idx_ex}",
+                            "cantidad": round(float(lex["cantidad"]), 2),
+                            "unidad": unidad,
+                            "fecha_vencimiento": "" if sin_caducidad_alta else str(lex.get("fecha_vencimiento") or "").strip(),
+                            "fecha_ingreso": fecha_hoy_str,
+                            "estado": "Buen estado",
+                            "origen": "Inicial",
+                            "forzar_stock_suficiente": forzar_final_alta,
+                        })
 
                 fechas_todas = [l["fecha_vencimiento"] for l in lotes_lista if l.get("fecha_vencimiento")]
-                fecha_venc_resumen = min(fechas_todas) if fechas_todas else fecha_venc_1_str
+                fecha_venc_resumen = min(fechas_todas) if fechas_todas else ""
 
                 datos["productos"].append({
                     "id": prod_id,
@@ -3331,6 +3449,7 @@ else:
             idx_uni_ed = unidades_disponibles.index(prod_edit.get("unidad", unidades_disponibles[0])) if prod_edit.get("unidad", unidades_disponibles[0]) in unidades_disponibles else 0
 
             fecha_venc_ed_def = date.today() + timedelta(days=15)
+            sin_cad_ed_def = not bool(str(prod_edit.get("fecha_vencimiento") or "").strip())
             if prod_edit.get("fecha_vencimiento"):
                 try:
                     fecha_venc_ed_def = datetime.strptime(str(prod_edit["fecha_vencimiento"])[:10], "%Y-%m-%d").date()
@@ -3364,6 +3483,11 @@ else:
                     value=float(prod_edit.get("precio_unitario", 0.0)),
                     format="%.2f",
                     key=f"ed_precio_{prod_edit['id']}",
+                )
+                sin_cad_ed_chk = ec6.checkbox(
+                    "Sin fecha de caducidad",
+                    value=sin_cad_ed_def,
+                    key=f"ed_sincad_{prod_edit['id']}",
                 )
                 nueva_cad_ed = ec6.date_input(
                     "Fecha de caducidad",
@@ -3408,7 +3532,8 @@ else:
                     else:
                         nombre_anterior = prod_edit.get("nombre", "")
                         cant_limpia_ed = round(float(nueva_cant_ed), 2)
-                        cad_str_ed = nueva_cad_ed.strftime("%Y-%m-%d")
+                        sin_cad_efectiva_ed = (cant_limpia_ed <= 0) or bool(sin_cad_ed_chk)
+                        cad_str_ed = "" if sin_cad_efectiva_ed else nueva_cad_ed.strftime("%Y-%m-%d")
 
                         prod_edit["nombre"] = nuevo_nom_ed.strip()
                         prod_edit["categoria"] = nueva_cat_ed
@@ -3425,21 +3550,15 @@ else:
                             prod_edit["factor_conversion"] = 0.0
                             prod_edit["precio_unidad_menor"] = 0.0
 
-                        # Actualizar lotes y cantidad
-                        lotes_pri = [
-                            l for l in prod_edit.get("lotes", [])
-                            if str(l.get("unidad") or nueva_uni_ed).lower() == nueva_uni_ed.lower()
-                        ]
-                        lotes_men = [
-                            l for l in prod_edit.get("lotes", [])
-                            if str(l.get("unidad") or "").lower() != nueva_uni_ed.lower()
-                            and float(l.get("cantidad", 0.0)) > 0
-                        ]
-
                         if cant_limpia_ed <= 0:
-                            prod_edit["lotes"] = lotes_men
+                            prod_edit["lotes"] = []
                             prod_edit["cantidad"] = 0.0
+                            prod_edit["fecha_vencimiento"] = ""
                         else:
+                            lotes_pri = [
+                                l for l in prod_edit.get("lotes", [])
+                                if str(l.get("unidad") or nueva_uni_ed).lower() == nueva_uni_ed.lower()
+                            ]
                             if not lotes_pri:
                                 lotes_pri = [{
                                     "id_lote": f"lote_ed_{datetime.now().strftime('%Y%m%d%H%M%S%f')}",
@@ -3462,7 +3581,7 @@ else:
                                 for extra_l in lotes_pri[1:]:
                                     extra_l["cantidad"] = 0.0
                                     extra_l["unidad"] = nueva_uni_ed
-                            prod_edit["lotes"] = [l for l in (lotes_pri + lotes_men) if float(l.get("cantidad", 0.0)) > 0]
+                            prod_edit["lotes"] = [l for l in lotes_pri if float(l.get("cantidad", 0.0)) > 0]
                             sincronizar_resumen_producto(prod_edit)
 
                         if nombre_anterior and nombre_anterior != prod_edit["nombre"]:
@@ -3492,10 +3611,10 @@ else:
             prod_sub = next(p for p in datos["productos"] if p["id"] == opciones_subcuadro[sel_sub_label])
             normalizar_lotes_producto(prod_sub)
             unidad_sub = prod_sub.get("unidad", unidades_disponibles[0])
-            lotes_sub = [l for l in prod_sub["lotes"] if float(l.get("cantidad", 0.0)) > 0] or prod_sub["lotes"]
+            lotes_sub = [l for l in prod_sub["lotes"] if float(l.get("cantidad", 0.0)) > 0]
 
             fechas_lotes = [l.get("fecha_vencimiento", "") for l in lotes_sub if l.get("fecha_vencimiento")]
-            proxima_fecha = min(fechas_lotes) if fechas_lotes else (prod_sub.get("fecha_vencimiento") or "Sin fecha")
+            proxima_fecha = min(fechas_lotes) if fechas_lotes else "Sin fecha"
             ultimo_ingreso = max((l.get("fecha_ingreso", "") for l in lotes_sub if l.get("fecha_ingreso")), default=prod_sub.get("fecha_registro", "N/A"))
 
             m_sub1, m_sub2, m_sub3 = st.columns(3)
@@ -3583,7 +3702,7 @@ else:
             st.subheader("🔒 Eliminar registro")
             clave_inv_req = obtener_clave_seccion(datos, "inventario")
             opciones_eliminar = {
-                f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {fmt_quetzales(p.get('precio_unitario', 0.0))} · {p.get('fecha_vencimiento', 'N/A')}": p["id"]
+                f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {fmt_quetzales(p.get('precio_unitario', 0.0))} · {p.get('fecha_vencimiento') or 'Sin fecha'}": p["id"]
                 for p in datos["productos"]
             }
             sel_elim_label = st.selectbox("Producto", list(opciones_eliminar.keys()), key="sel_inv_borrar")
@@ -3641,6 +3760,7 @@ else:
             st.session_state["comp_sel_unidad"] = unidades_disponibles[0]
             st.session_state["comp_input_precio"] = 0.0
             st.session_state["comp_input_gasto"] = 0.0
+            st.session_state["comp_sin_caducidad"] = False
             st.session_state["comp_fecha_cad"] = date.today() + timedelta(days=15)
             st.session_state["comp_multi_fechas"] = False
             st.session_state["comp_lotes_extra"] = []
@@ -3774,6 +3894,7 @@ else:
                 st.session_state["comp_input_precio"] = precio_def
                 st.session_state["comp_input_cant"] = 0.0
                 st.session_state["comp_input_gasto"] = 0.0
+                st.session_state["comp_sin_caducidad"] = False
                 st.session_state["comp_fecha_cad"] = fecha_cad_sugerida
                 st.session_state["comp_forzar_suf"] = bool(prod_ref.get("forzar_stock_suficiente", False))
             else:
@@ -3782,6 +3903,7 @@ else:
                 st.session_state["comp_input_precio"] = 0.0
                 st.session_state["comp_input_cant"] = 0.0
                 st.session_state["comp_input_gasto"] = 0.0
+                st.session_state["comp_sin_caducidad"] = False
                 st.session_state["comp_fecha_cad"] = date.today() + timedelta(days=15)
                 st.session_state["comp_forzar_suf"] = False
 
@@ -3791,6 +3913,8 @@ else:
             st.session_state["comp_input_cant"] = 0.0
         if "comp_input_gasto" not in st.session_state:
             st.session_state["comp_input_gasto"] = 0.0
+        if "comp_sin_caducidad" not in st.session_state:
+            st.session_state["comp_sin_caducidad"] = False
         if "comp_fecha_cad" not in st.session_state:
             st.session_state["comp_fecha_cad"] = date.today() + timedelta(days=15)
         if "comp_forzar_suf" not in st.session_state:
@@ -3802,15 +3926,26 @@ else:
         unidad_compra = c5.selectbox("Unidad *", unidades_compra_opc, key="comp_sel_unidad")
         precio_compra = c6.number_input("Precio unitario *", min_value=0.0, step=0.5, key="comp_input_precio", format="%.2f")
 
-        c7, c8, c9 = st.columns([1.8, 2.0, 2.2])
+        sin_existencia_previa_comp = round(float(cant_comprada), 2) <= 0 and not (
+            st.session_state.get("comp_multi_fechas")
+            and sum(float(x.get("cantidad", 0.0)) for x in st.session_state.get("comp_lotes_extra", [])) > 0
+        )
+
+        c7, c8, c9 = st.columns([1.8, 2.2, 2.0])
         gasto_total = c7.number_input("Total gastado *", min_value=0.0, step=1.0, key="comp_input_gasto", format="%.2f")
-        fecha_cad_nueva = c8.date_input("Fecha de caducidad", key="comp_fecha_cad")
+        if sin_existencia_previa_comp:
+            sin_caducidad_comp = True
+            c8.caption("Cantidad 0: sin fecha de caducidad.")
+            fecha_cad_nueva = c8.date_input("Fecha de caducidad", key="comp_fecha_cad", disabled=True)
+        else:
+            sin_caducidad_comp = c8.checkbox("Sin fecha de caducidad", key="comp_sin_caducidad")
+            fecha_cad_nueva = c8.date_input("Fecha de caducidad", key="comp_fecha_cad", disabled=sin_caducidad_comp)
         forzar_suf_comp = c9.checkbox("Marcar como 'Stock suficiente'", key="comp_forzar_suf")
 
         multi_fechas_comp = st.checkbox("Múltiple selección de fecha de caducidad", key="comp_multi_fechas")
         if multi_fechas_comp:
             col_ce1, col_ce2, col_ce3 = st.columns([1.8, 1.5, 1.2])
-            fecha_ce_in = col_ce1.date_input("Fecha de caducidad", value=date.today() + timedelta(days=30), key="comp_extra_fecha_in")
+            fecha_ce_in = col_ce1.date_input("Fecha de caducidad", value=date.today() + timedelta(days=30), key="comp_extra_fecha_in", disabled=sin_caducidad_comp)
             cant_ce_in = col_ce2.number_input("Cantidad", min_value=0.0, step=1.0, value=0.0, format="%.2f", key="comp_extra_cant_in")
             with col_ce3:
                 st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
@@ -3818,7 +3953,7 @@ else:
                     if float(cant_ce_in) > 0:
                         st.session_state["comp_lotes_extra"].append({
                             "cantidad": round(float(cant_ce_in), 2),
-                            "fecha_vencimiento": fecha_ce_in.strftime("%Y-%m-%d"),
+                            "fecha_vencimiento": "" if sin_caducidad_comp else fecha_ce_in.strftime("%Y-%m-%d"),
                         })
                         st.rerun()
                     else:
@@ -3828,7 +3963,7 @@ else:
                 for idx_ce, lce in enumerate(st.session_state["comp_lotes_extra"]):
                     col_cet, col_ceb = st.columns([3.5, 1.0])
                     col_cet.caption(
-                        f"{lce['fecha_vencimiento']} · {formatear_cantidad(lce['cantidad'], unidad_compra)}"
+                        f"{lce['fecha_vencimiento'] or 'Sin fecha'} · {formatear_cantidad(lce['cantidad'], unidad_compra)}"
                     )
                     if col_ceb.button("Quitar", key=f"btn_quitar_comp_lote_{idx_ce}"):
                         st.session_state["comp_lotes_extra"].pop(idx_ce)
@@ -3855,14 +3990,21 @@ else:
                     gasto_c = round(cant_c * precio_c, 2)
 
                 cat_final_c = categoria_compra if categoria_compra in categorias_disponibles else "General"
-                fecha_cad_1_str = fecha_cad_nueva.strftime("%Y-%m-%d")
                 fecha_hoy_str = date.today().strftime("%Y-%m-%d")
 
+                sin_existencia_comp = cant_c <= 0
+                sin_fecha_efectiva_comp = sin_existencia_comp or bool(sin_caducidad_comp)
+                fecha_cad_1_str = "" if sin_fecha_efectiva_comp else fecha_cad_nueva.strftime("%Y-%m-%d")
+
                 lotes_a_sumar = []
-                if cant_1_c > 0:
-                    lotes_a_sumar.append((cant_1_c, fecha_cad_1_str))
-                for lce in lotes_extra_comp:
-                    lotes_a_sumar.append((round(float(lce["cantidad"]), 2), lce["fecha_vencimiento"]))
+                if not sin_existencia_comp:
+                    if cant_1_c > 0:
+                        lotes_a_sumar.append((cant_1_c, fecha_cad_1_str))
+                    for lce in lotes_extra_comp:
+                        lotes_a_sumar.append((
+                            round(float(lce["cantidad"]), 2),
+                            "" if sin_caducidad_comp else str(lce.get("fecha_vencimiento") or "").strip(),
+                        ))
 
                 lote_igual = next(
                     (p for p in datos["productos"]
@@ -3884,7 +4026,7 @@ else:
                     for cant_l, f_cad_l in lotes_a_sumar:
                         lote_misma_fecha = next(
                             (l for l in lote_igual["lotes"]
-                             if l.get("fecha_vencimiento") == f_cad_l
+                             if str(l.get("fecha_vencimiento") or "") == f_cad_l
                              and str(l.get("unidad") or lote_igual.get("unidad")).lower() == str(unidad_compra).lower()
                              and l.get("estado", "Buen estado") == "Buen estado"),
                             None
@@ -3931,7 +4073,7 @@ else:
                         "unidad_menor": "",
                         "factor_conversion": 0.0,
                         "precio_unidad_menor": 0.0,
-                        "fecha_vencimiento": min(fechas_n) if fechas_n else fecha_cad_1_str,
+                        "fecha_vencimiento": min(fechas_n) if fechas_n else "",
                         "estado": "Buen estado",
                         "fecha_registro": fecha_hoy_str,
                         "forzar_stock_suficiente": bool(forzar_suf_comp),
@@ -3946,22 +4088,24 @@ else:
                         "lotes": lotes_nuevos_prod,
                     })
 
-                fechas_unicas_comp = []
-                for _, f_cad_l in lotes_a_sumar:
-                    if f_cad_l not in fechas_unicas_comp:
-                        fechas_unicas_comp.append(f_cad_l)
-                cad_hist_comp = ", ".join(fechas_unicas_comp) if fechas_unicas_comp else fecha_cad_1_str
+                if cant_c > 0 or gasto_c > 0:
+                    fechas_unicas_comp = []
+                    for _, f_cad_l in lotes_a_sumar:
+                        etq_f = f_cad_l or "Sin fecha"
+                        if etq_f not in fechas_unicas_comp:
+                            fechas_unicas_comp.append(etq_f)
+                    cad_hist_comp = ", ".join(fechas_unicas_comp) if fechas_unicas_comp else "Sin fecha"
 
-                datos["compras"].append({
-                    "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
-                    "fecha": fecha_hoy_str,
-                    "producto": nombre_final,
-                    "categoria": cat_final_c,
-                    "cantidad": cant_c,
-                    "unidad": unidad_compra,
-                    "caducidad": cad_hist_comp,
-                    "total_gastado": gasto_c
-                })
+                    datos["compras"].append({
+                        "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
+                        "fecha": fecha_hoy_str,
+                        "producto": nombre_final,
+                        "categoria": cat_final_c,
+                        "cantidad": cant_c,
+                        "unidad": unidad_compra,
+                        "caducidad": cad_hist_comp,
+                        "total_gastado": gasto_c
+                    })
 
                 guardar_datos(datos)
                 st.session_state["comp_reset_todo"] = True
@@ -4078,7 +4222,7 @@ else:
                 st.session_state["vta_reset_todo"] = False
 
             opciones_vta = {
-                f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento', 'N/A')} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
+                f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento') or 'Sin fecha'} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
                 for p in disponibles_venta
             }
             lista_opciones_vta = ["— Seleccionar —"] + list(opciones_vta.keys())
@@ -4449,7 +4593,7 @@ else:
 
             if productos_venc_o_por_vencer:
                 opciones_m = {
-                    f"{p['nombre']} · {clasificar_vencimiento(p, dias_aviso=dias_aviso_act)} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento', 'N/A')} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
+                    f"{p['nombre']} · {clasificar_vencimiento(p, dias_aviso=dias_aviso_act)} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento') or 'Sin fecha'} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
                     for p in productos_venc_o_por_vencer
                 }
                 sel_m_label = st.selectbox(
@@ -4535,7 +4679,7 @@ else:
 
             if productos_disponibles_mal:
                 opciones_ni = {
-                    f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_registro', 'N/A')} · {p.get('fecha_vencimiento', 'N/A')}": p["id"]
+                    f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_registro', 'N/A')} · {p.get('fecha_vencimiento') or 'Sin fecha'}": p["id"]
                     for p in productos_disponibles_mal
                 }
                 sel_ni_label = st.selectbox(
@@ -4619,182 +4763,129 @@ else:
                 )
 
         else:
-            productos_buen_estado = [
+            productos_disponibles_rebaja = [
                 p for p in datos["productos"]
-                if float(p.get("cantidad", 0.0)) > 0 and p.get("estado") == "Buen estado"
+                if float(p.get("cantidad", 0.0)) > 0
             ]
 
-            if productos_buen_estado:
-                opciones_be = {
-                    f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento', 'N/A')} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
-                    for p in productos_buen_estado
+            if productos_disponibles_rebaja:
+                opciones_r = {
+                    f"{p['nombre']} · {p.get('categoria', 'General')} · {formatear_cantidad_completa(p)} · {p.get('fecha_vencimiento') or 'Sin fecha'} · {fmt_quetzales(p.get('precio_unitario', 0.0))}": p["id"]
+                    for p in productos_disponibles_rebaja
                 }
-                sel_be_label = st.selectbox(
+                sel_r_label = st.selectbox(
                     "Producto *",
-                    list(opciones_be.keys()),
-                    key="sel_prod_buen_estado",
+                    list(opciones_r.keys()),
+                    key="sel_prod_rebaja",
                 )
-                prod_be = next(p for p in datos["productos"] if p["id"] == opciones_be[sel_be_label])
-                normalizar_lotes_producto(prod_be)
-                unidad_be = prod_be.get("unidad", unidades_disponibles[0])
-                max_be = float(prod_be["cantidad"])
-                precio_base_be = float(prod_be.get("precio_unitario", 0.0))
-                paso_be = 1.0 if max_be >= 1.0 else max(0.01, round(max_be / 4, 2))
+                prod_r = next(p for p in datos["productos"] if p["id"] == opciones_r[sel_r_label])
+                normalizar_lotes_producto(prod_r)
+                unidad_r = prod_r.get("unidad", unidades_disponibles[0])
+                max_r = float(prod_r["cantidad"])
+                precio_orig_r = float(prod_r.get("precio_unitario", 0.0))
+                paso_r = 1.0 if max_r >= 1.0 else max(0.01, round(max_r / 4, 2))
 
-                accion_be = st.radio(
-                    "Acción",
-                    [
-                        "Vender con rebaja / otro precio",
-                        "Dar de baja",
-                    ],
-                    horizontal=True,
-                    key="accion_buen_estado",
-                )
-
-                modo_rebaja_be = st.radio(
-                    "Precio",
-                    ["Porcentaje de descuento", "Precio directo"],
-                    horizontal=True,
-                    key="modo_rebaja_be",
-                )
-
-                with st.form("form_buen_estado_salida", clear_on_submit=True):
-                    c_b1, c_b2, c_b3 = st.columns(3)
-                    cant_be = c_b1.number_input(
-                        f"Cantidad {unidad_be} *",
+                with st.form("form_rebaja_liquidacion", clear_on_submit=True):
+                    r1, r2, r3 = st.columns(3)
+                    cant_r = r1.number_input(
+                        f"Cantidad {unidad_r} *",
                         min_value=0.0,
-                        max_value=max_be,
-                        step=paso_be,
+                        max_value=max_r,
+                        step=paso_r,
                         value=0.0,
                         format="%.2f",
                     )
-                    precio_orig_be = c_b2.number_input(
-                        "Precio normal *",
+                    precio_rebaja_r = r2.number_input(
+                        "Precio con rebaja *",
                         min_value=0.0,
                         step=0.5,
-                        value=precio_base_be,
+                        value=round(precio_orig_r * 0.8, 2) if precio_orig_r > 0 else 0.0,
                         format="%.2f",
                     )
-                    if modo_rebaja_be == "Porcentaje de descuento":
-                        pct_be = c_b3.number_input(
-                            "Descuento %",
-                            min_value=0.0,
-                            max_value=100.0,
-                            step=5.0,
-                            value=15.0 if accion_be.startswith("Vender") else 100.0,
-                            format="%.1f",
-                        )
-                        precio_final_be = round(float(precio_orig_be) * (1.0 - float(pct_be) / 100.0), 2)
-                    else:
-                        precio_final_be = c_b3.number_input(
-                            "Precio aplicado *",
-                            min_value=0.0,
-                            step=0.5,
-                            value=max(0.0, round(float(precio_orig_be) * 0.85, 2)) if accion_be.startswith("Vender") else 0.0,
-                            format="%.2f",
-                        )
-                        pct_be = round(((float(precio_orig_be) - float(precio_final_be)) / float(precio_orig_be)) * 100.0, 1) if float(precio_orig_be) > 0 else 0.0
+                    motivo_r = r3.selectbox(
+                        "Motivo",
+                        ["Próximo a vencer", "Promoción / Liquidación", "Rebaja por cierre"],
+                    )
 
-                    cobrado_be = round(float(cant_be) * float(precio_final_be), 2)
-                    dif_be = round(max(0.0, float(cant_be) * (float(precio_orig_be) - float(precio_final_be))), 2)
+                    monto_rec_calc = round(float(cant_r) * float(precio_rebaja_r), 2)
+                    monto_orig_calc = round(float(cant_r) * precio_orig_r, 2)
+                    dif_rebaja_calc = round(max(0.0, monto_orig_calc - monto_rec_calc), 2)
+                    pct_desc = round(((precio_orig_r - float(precio_rebaja_r)) / precio_orig_r) * 100, 1) if precio_orig_r > 0 else 0.0
 
-                    bm1, bm2 = st.columns(2)
-                    with bm1:
-                        tarjeta_metrica(f"Cobro {fmt_num(pct_be)}%", fmt_quetzales(cobrado_be), modo_oscuro=modo_oscuro, paleta=paleta_activa)
-                    with bm2:
-                        tarjeta_metrica("Diferencia", fmt_quetzales(dif_be), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+                    rm1, rm2 = st.columns(2)
+                    with rm1:
+                        tarjeta_metrica("Total a cobrar", fmt_quetzales(monto_rec_calc), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+                    with rm2:
+                        tarjeta_metrica("Diferencia", fmt_quetzales(dif_rebaja_calc), modo_oscuro=modo_oscuro, paleta=paleta_activa)
 
-                    guardar_be = st.form_submit_button("Registrar salida")
-                    if guardar_be:
-                        cant_limpia = round(float(cant_be), 2)
+                    guardar_r = st.form_submit_button("Registrar rebaja")
+                    if guardar_r:
+                        cant_limpia = round(float(cant_r), 2)
                         if cant_limpia <= 0:
                             st.warning("La cantidad debe ser mayor a 0.")
-                        elif float(precio_orig_be) <= 0:
-                            st.warning("El precio normal debe ser mayor a 0.")
-                        elif accion_be.startswith("Vender") and float(precio_final_be) <= 0:
-                            st.warning("El precio aplicado debe ser mayor a 0.")
+                        elif float(precio_rebaja_r) <= 0:
+                            st.warning("El precio con rebaja debe ser mayor a 0.")
                         else:
-                            cobrado_limpio = round(cant_limpia * float(precio_final_be), 2)
-                            dif_limpia = round(max(0.0, cant_limpia * (float(precio_orig_be) - float(precio_final_be))), 2)
-                            cad_descontada = descontar_de_lotes(prod_be, cant_limpia)
-                            fecha_hoy = date.today().strftime("%Y-%m-%d")
-                            hora_hoy = datetime.now().strftime("%H:%M")
-
-                            motivo_be = (
-                                f"Rebaja {fmt_num(pct_be)}%"
-                                if accion_be.startswith("Vender")
-                                else f"Baja {fmt_num(pct_be)}%"
-                            )
+                            monto_rec_limpio = round(cant_limpia * float(precio_rebaja_r), 2)
+                            monto_orig_limpio = round(cant_limpia * precio_orig_r, 2)
+                            dif_rebaja_limpia = round(max(0.0, monto_orig_limpio - monto_rec_limpio), 2)
+                            cad_descontada = descontar_de_lotes(prod_r, cant_limpia)
 
                             datos["mermas"].append({
                                 "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
-                                "fecha": fecha_hoy,
-                                "hora": hora_hoy,
+                                "fecha": date.today().strftime("%Y-%m-%d"),
+                                "hora": datetime.now().strftime("%H:%M"),
                                 "tipo_registro": "Buen estado / Rebaja",
-                                "producto": prod_be["nombre"],
+                                "producto": prod_r["nombre"],
                                 "cantidad": cant_limpia,
-                                "unidad": unidad_be,
+                                "unidad": unidad_r,
                                 "caducidad_lote": cad_descontada,
-                                "motivo": motivo_be,
-                                "precio_original": float(precio_orig_be),
-                                "precio_aplicado": float(precio_final_be),
-                                "descuento_pct": float(pct_be),
-                                "monto_recuperado": cobrado_limpio,
-                                "perdida_estimada": dif_limpia,
+                                "motivo": motivo_r,
+                                "precio_original": precio_orig_r,
+                                "precio_aplicado": float(precio_rebaja_r),
+                                "descuento_pct": pct_desc,
+                                "monto_recuperado": monto_rec_limpio,
+                                "perdida_estimada": dif_rebaja_limpia,
                             })
-
-                            if cobrado_limpio > 0:
-                                datos["ventas"].append({
-                                    "id": datetime.now().strftime("%Y%m%d%H%M%S%f"),
-                                    "fecha": fecha_hoy,
-                                    "hora": hora_hoy,
-                                    "producto": f"{prod_be['nombre']} -{fmt_num(pct_be)}%",
-                                    "cantidad": cant_limpia,
-                                    "unidad": unidad_be,
-                                    "caducidad_lote": cad_descontada,
-                                    "precio_unitario": float(precio_final_be),
-                                    "total": cobrado_limpio,
-                                })
-
                             guardar_datos(datos)
                             st.rerun()
             else:
                 st.markdown(
                     """
                     <div class="cuadro-vacio">
-                        <p class="cuadro-vacio-titulo">Sin productos en buen estado</p>
-                        <p class="cuadro-vacio-desc">No hay existencias disponibles.</p>
+                        <p class="cuadro-vacio-titulo">Sin productos en inventario</p>
+                        <p class="cuadro-vacio-desc">No hay productos disponibles.</p>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
 
         st.divider()
-        st.subheader("Historial de mermas y rebajas")
+        st.subheader("Historial de merma y liquidación")
 
-        total_perdida_merma = sum(
+        total_merma_venc = sum(
             float(m.get("perdida_estimada", 0.0))
             for m in datos["mermas"]
             if m.get("tipo_registro") in ("Merma / Vencido", "Nuevo ingreso en mal estado")
         )
-        total_recuperado_rebaja = sum(
+        total_rebaja_cobrado = sum(
             float(m.get("monto_recuperado", 0.0))
             for m in datos["mermas"]
             if m.get("tipo_registro") == "Buen estado / Rebaja"
         )
-        total_dif_rebaja = sum(
+        total_rebaja_diferencia = sum(
             float(m.get("perdida_estimada", 0.0))
             for m in datos["mermas"]
             if m.get("tipo_registro") == "Buen estado / Rebaja"
         )
 
-        mm1, mm2, mm3 = st.columns(3)
-        with mm1:
-            tarjeta_metrica("Desperdicio / pérdida", fmt_quetzales(total_perdida_merma), modo_oscuro=modo_oscuro, paleta=paleta_activa)
-        with mm2:
-            tarjeta_metrica("Cobrado en rebaja", fmt_quetzales(total_recuperado_rebaja), modo_oscuro=modo_oscuro, paleta=paleta_activa)
-        with mm3:
-            tarjeta_metrica("Diferencia en rebaja", fmt_quetzales(total_dif_rebaja), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        k1, k2, k3 = st.columns(3)
+        with k1:
+            tarjeta_metrica("Desperdicio / pérdida", fmt_quetzales(total_merma_venc), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with k2:
+            tarjeta_metrica("Cobrado en rebaja", fmt_quetzales(total_rebaja_cobrado), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with k3:
+            tarjeta_metrica("Diferencia en rebaja", fmt_quetzales(total_rebaja_diferencia), modo_oscuro=modo_oscuro, paleta=paleta_activa)
 
         if datos["mermas"]:
             filas_mermas = []
@@ -4804,7 +4895,6 @@ else:
                 tipos_mermas.append(t_reg)
                 filas_mermas.append({
                     "Fecha": m.get("fecha", ""),
-                    "Hora": m.get("hora", ""),
                     "Tipo": t_reg,
                     "Producto": m.get("producto", ""),
                     "Cantidad": formatear_cantidad(m.get("cantidad", 0), m.get("unidad", unidades_disponibles[0])),
@@ -4825,7 +4915,7 @@ else:
             st.subheader("🔒 Eliminar registro")
             clave_merma_req = obtener_clave_seccion(datos, "mermas")
             opciones_merma_elim = {
-                f"{m.get('fecha', '')} · {m.get('tipo_registro', 'Merma / Vencido')} · {m.get('producto', '')} · {formatear_cantidad(m.get('cantidad', 0), m.get('unidad', unidades_disponibles[0]))} · {fmt_quetzales(m.get('perdida_estimada', 0.0))}": m["id"]
+                f"{m.get('fecha', '')} · {m.get('tipo_registro', 'Merma / Vencido')} · {m.get('producto', '')} · {formatear_cantidad(m.get('cantidad', 0), m.get('unidad', unidades_disponibles[0]))} · {m.get('caducidad_lote', 'Sin registro')} · {fmt_quetzales(m.get('perdida_estimada', 0.0))}": m["id"]
                 for m in reversed(datos["mermas"])
             }
             sel_merma_borrar = st.selectbox("Registro", list(opciones_merma_elim.keys()), key="sel_merma_borrar")
@@ -4843,7 +4933,7 @@ else:
                             datos,
                             "Merma",
                             merma_obj,
-                            f"{merma_obj.get('tipo_registro', '')} · {merma_obj.get('producto', '')} · {formatear_cantidad(merma_obj.get('cantidad', 0), merma_obj.get('unidad', unidades_disponibles[0]))}",
+                            f"{merma_obj.get('producto', '')} · {formatear_cantidad(merma_obj.get('cantidad', 0), merma_obj.get('unidad', unidades_disponibles[0]))} · {merma_obj.get('tipo_registro', '')}",
                         )
                     datos["mermas"] = [m for m in datos["mermas"] if m["id"] != id_merma_borrar]
                     guardar_datos(datos)
@@ -4859,110 +4949,107 @@ else:
             st.markdown(
                 """
                 <div class="cuadro-vacio">
-                    <p class="cuadro-vacio-titulo">Sin registros de merma o rebaja</p>
-                    <p class="cuadro-vacio-desc">No hay movimientos registrados.</p>
+                    <p class="cuadro-vacio-titulo">Sin registros de merma o liquidación</p>
+                    <p class="cuadro-vacio-desc">No hay registros todavía.</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
     # ==========================================================================
-    # SECCIÓN 7: NOTIFICACIONES
+    # SECCIÓN 7: NOTIFICACIONES URGENTES
     # ==========================================================================
-    elif idx_act == 6:
+    else:
         st.header(titulos_cfg[6])
 
-        st.caption(f"Caducidad: **{dias_aviso_act} días** · Stock bajo: **≤ {fmt_num(umbral_rojo_act)}** · Por surtir: **≤ {fmt_num(umbral_amarillo_act)}**")
+        total_urgentes = sum(1 for a in alertas_activas if a.get("_orden") == 1)
+        total_preventivas_n = sum(1 for a in alertas_activas if a.get("_orden") == 2)
+        descartadas_actuales = datos.get("notificaciones_descartadas", [])
+
+        n1, n2, n3 = st.columns(3)
+        with n1:
+            tarjeta_metrica("Alertas urgentes", str(total_urgentes), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with n2:
+            tarjeta_metrica("Avisos preventivos", str(total_preventivas_n), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+        with n3:
+            tarjeta_metrica("Ocultas", str(len(descartadas_actuales)), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+
+        st.divider()
 
         if alertas_activas:
-            df_notif_all = pd.DataFrame(alertas_activas).reset_index(drop=True)
-            tipos_alerta_disp = sorted(df_notif_all["Alerta"].unique().tolist())
-            tipos_alerta_sel = st.multiselect(
+            df_notif = pd.DataFrame(alertas_activas).reset_index(drop=True)
+            tipos_notif_lista = sorted(df_notif["Alerta"].unique().tolist())
+            tipos_notif_sel = st.multiselect(
                 "Tipo de alerta",
-                options=tipos_alerta_disp,
+                options=tipos_notif_lista,
                 default=[],
                 placeholder="Todos",
-                key="filtro_tipo_notificaciones",
+                key="filtro_tipo_notif",
             )
-            df_notif = df_notif_all[df_notif_all["Alerta"].isin(tipos_alerta_sel)].reset_index(drop=True) if tipos_alerta_sel else df_notif_all
+            if tipos_notif_sel:
+                df_notif = df_notif[df_notif["Alerta"].isin(tipos_notif_sel)].reset_index(drop=True)
 
-            n_urgentes = sum(1 for a in alertas_activas if a.get("_orden") == 1)
-            n_preventivas = sum(1 for a in alertas_activas if a.get("_orden") == 2)
+            estilos_notif = df_notif["_estilo"].tolist()
+            df_notif_visible = df_notif[["Alerta", "Producto", "Categoría", "Cantidad", "Caducidad", "Días", "Detalle"]]
 
-            nm1, nm2, nm3 = st.columns(3)
-            with nm1:
-                tarjeta_metrica("Alertas activas", str(len(alertas_activas)), modo_oscuro=modo_oscuro, paleta=paleta_activa)
-            with nm2:
-                tarjeta_metrica("Urgentes", str(n_urgentes), modo_oscuro=modo_oscuro, paleta=paleta_activa)
-            with nm3:
-                tarjeta_metrica("Preventivas", str(n_preventivas), modo_oscuro=modo_oscuro, paleta=paleta_activa)
+            renderizar_tabla_moderna(
+                df_notif_visible,
+                modo_oscuro=modo_oscuro,
+                estilos_celdas=estilizar_notificaciones(df_notif_visible, estilos_notif, modo_oscuro=modo_oscuro),
+                enumerar=True,
+            )
 
-            if not df_notif.empty:
-                estilos_n = df_notif["_estilo"].tolist()
-                df_notif_visible = df_notif[["Alerta", "Producto", "Categoría", "Cantidad", "Caducidad", "Días", "Detalle"]]
-                renderizar_tabla_moderna(
-                    df_notif_visible,
-                    modo_oscuro=modo_oscuro,
-                    estilos_celdas=estilizar_notificaciones(df_notif_visible, estilos_n, modo_oscuro=modo_oscuro),
-                    enumerar=True,
-                )
-
-                st.divider()
-                st.subheader("🔒 Descartar notificación")
-                clave_notif_req = obtener_clave_seccion(datos, "notificaciones")
-                opciones_notif_map = {
-                    f"{row['Alerta']} · {row['Producto']} · {row['Cantidad']} · {row['Detalle']}": row["clave_notif"]
-                    for _, row in df_notif.iterrows()
-                }
-                sel_notif_label = st.selectbox(
-                    "Notificación",
-                    list(opciones_notif_map.keys()),
-                    key="sel_notif_descartar",
-                )
-                preparar_confirmacion_eliminacion("notif_ultimo_sel", sel_notif_label, "conf_notif_desc", "clave_desc_notif", "notif_limpiar_next")
-
-                conf_notif = st.checkbox("Confirmar", key="conf_notif_desc")
-                clave_notif = st.text_input("Contraseña *", type="password", key="clave_desc_notif")
-
-                if st.button("Descartar", type="primary", key="btn_descartar_notif", disabled=not conf_notif):
-                    if conf_notif and clave_notif == clave_notif_req:
-                        clave_elegida = opciones_notif_map[sel_notif_label]
-                        descartadas_actuales = set(datos.get("notificaciones_descartadas", []))
-                        descartadas_actuales.add(clave_elegida)
-                        datos["notificaciones_descartadas"] = sorted(descartadas_actuales)
+            st.divider()
+            st.subheader("Ocultar notificación")
+            clave_notif_req = obtener_clave_seccion(datos, "notificaciones")
+            opciones_ocultar = {
+                f"{a['Alerta']} · {a['Producto']} · {a['Detalle']}": a["clave_notif"]
+                for a in alertas_activas
+            }
+            sel_notif_ocultar = st.selectbox(
+                "Notificación",
+                list(opciones_ocultar.keys()),
+                key="sel_notif_ocultar",
+            )
+            clave_notif_in = st.text_input(
+                "Contraseña *",
+                type="password",
+                key="clave_ocultar_notif",
+            )
+            if st.button("Ocultar notificación", key="btn_ocultar_notif"):
+                if clave_notif_in == clave_notif_req:
+                    c_notif = opciones_ocultar[sel_notif_ocultar]
+                    datos.setdefault("notificaciones_descartadas", [])
+                    if c_notif not in datos["notificaciones_descartadas"]:
+                        datos["notificaciones_descartadas"].append(c_notif)
                         guardar_datos(datos)
-                        solicitar_limpieza_eliminacion("notif_limpiar_next")
-                        st.rerun()
-                    elif conf_notif:
-                        st.error("Contraseña incorrecta.")
-            else:
-                st.markdown(
-                    """
-                    <div class="cuadro-vacio">
-                        <p class="cuadro-vacio-titulo">Sin alertas en este filtro</p>
-                        <p class="cuadro-vacio-desc">No hay notificaciones con el tipo seleccionado.</p>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                    st.rerun()
+                else:
+                    st.error("Contraseña incorrecta.")
         else:
-            st.session_state["conf_notif_desc"] = False
-            st.session_state["clave_desc_notif"] = ""
-            st.session_state["notif_ultimo_sel"] = ""
-            st.session_state["notif_limpiar_next"] = False
             st.markdown(
                 """
                 <div class="cuadro-vacio">
-                    <p class="cuadro-vacio-titulo">Sin notificaciones pendientes</p>
-                    <p class="cuadro-vacio-desc">No hay alertas de caducidad o stock en este momento.</p>
+                    <p class="cuadro-vacio-titulo">Sin alertas pendientes</p>
+                    <p class="cuadro-vacio-desc">Todo está al día.</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
-        if datos.get("notificaciones_descartadas"):
+        if descartadas_actuales:
             st.divider()
-            if st.button("Restaurar descartadas", key="btn_restaurar_notifs"):
-                datos["notificaciones_descartadas"] = []
-                guardar_datos(datos)
-                st.rerun()
+            st.subheader("Notificaciones ocultas")
+            clave_notif_req = obtener_clave_seccion(datos, "notificaciones")
+            clave_rest_notif = st.text_input(
+                "Contraseña *",
+                type="password",
+                key="clave_rest_notif",
+            )
+            if st.button("Restaurar alertas ocultas", key="btn_rest_notif"):
+                if clave_rest_notif == clave_notif_req:
+                    datos["notificaciones_descartadas"] = []
+                    guardar_datos(datos)
+                    st.rerun()
+                else:
+                    st.error("Contraseña incorrecta.")
