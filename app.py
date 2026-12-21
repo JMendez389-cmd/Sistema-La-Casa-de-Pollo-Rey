@@ -16,6 +16,7 @@ DIAS_AVISO_VENCIMIENTO_DEF = 5
 UMBRAL_STOCK_AMARILLO_DEF = 5.0
 UMBRAL_STOCK_ROJO_DEF = 4.0
 DIAS_COBERTURA_DEF = 7
+TTL_CACHE_NUBE_SEG = 25.0
 
 UNIDADES_MEDIDA_INICIALES = [
     "Unidad",
@@ -504,8 +505,7 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
         return ", ".join(unicas)
     return prod.get("fecha_vencimiento", "") or "Sin fecha"
 
-
-def normalizar_lotes_producto(prod):
+    def normalizar_lotes_producto(prod):
     unidad = prod.get("unidad", "Unidad")
     cant_total = round(float(prod.get("cantidad", 0.0)), 2)
     fecha_venc = str(prod.get("fecha_vencimiento") or "").strip()
@@ -753,18 +753,23 @@ def cargar_datos():
     })
 
     if nube_configurada():
+        cache_actual = st.session_state.get("cache_datos_nube")
+        cache_ts = float(st.session_state.get("cache_datos_nube_ts", 0.0) or 0.0)
+        if isinstance(cache_actual, dict) and (time.time() - cache_ts) < TTL_CACHE_NUBE_SEG:
+            return cache_actual
         try:
             datos_nube = leer_datos_nube()
             if isinstance(datos_nube, dict):
                 normalizados = normalizar_estructura_datos(datos_nube)
                 st.session_state["cache_datos_nube"] = normalizados
+                st.session_state["cache_datos_nube_ts"] = time.time()
                 st.session_state["nube_lectura_ok"] = True
                 st.session_state["error_nube_msg"] = ""
                 return normalizados
 
             st.session_state["nube_lectura_ok"] = True
-            if isinstance(st.session_state.get("cache_datos_nube"), dict):
-                return st.session_state["cache_datos_nube"]
+            if isinstance(cache_actual, dict):
+                return cache_actual
             if os.path.exists(ARCHIVO_DATOS):
                 with open(ARCHIVO_DATOS, "r", encoding="utf-8") as f:
                     return normalizar_estructura_datos(json.load(f))
@@ -772,8 +777,8 @@ def cargar_datos():
         except Exception as e:
             st.session_state["nube_lectura_ok"] = False
             st.session_state["error_nube_msg"] = f"Nube: {e}"
-            if isinstance(st.session_state.get("cache_datos_nube"), dict):
-                return st.session_state["cache_datos_nube"]
+            if isinstance(cache_actual, dict):
+                return cache_actual
             if os.path.exists(ARCHIVO_DATOS):
                 try:
                     with open(ARCHIVO_DATOS, "r", encoding="utf-8") as f:
@@ -801,6 +806,7 @@ def guardar_datos(datos):
             try:
                 escribir_datos_nube(datos)
                 st.session_state["cache_datos_nube"] = datos
+                st.session_state["cache_datos_nube_ts"] = time.time()
                 st.session_state["error_nube_msg"] = ""
             except Exception as e:
                 st.session_state["error_nube_msg"] = f"Nube: {e}"
@@ -1006,8 +1012,7 @@ def estilo_resaltado_estado(situacion, modo_oscuro=True):
             return "#FECACA", "#111827"
         return "#F1F5F9", "#111827"
 
-
-def preparar_df_enumerado(df_visible):
+        def preparar_df_enumerado(df_visible):
     df_num = df_visible.copy().reset_index(drop=True)
     df_num.insert(0, "#", [str(i + 1) for i in range(len(df_num))])
     return df_num
@@ -1799,6 +1804,7 @@ if st.session_state["barra_lateral_abierta"]:
                 st.session_state["mostrar_login_editor"] = False
                 st.rerun()
             if st.button("🔄 Actualizar", key="btn_actualizar_sidebar", use_container_width=True):
+                st.session_state["cache_datos_nube_ts"] = 0.0
                 st.session_state["ultimo_respaldo_msg"] = "Datos actualizados."
                 st.session_state["ultimo_respaldo_ts"] = time.time()
                 st.rerun()
@@ -1896,6 +1902,7 @@ else:
         st.caption(f"👁️ **Modo Lector** · {estado_nube_txt}")
     with col_act_lec:
         if st.button("🔄 Actualizar", key="btn_actualizar_nube", use_container_width=True):
+            st.session_state["cache_datos_nube_ts"] = 0.0
             st.rerun()
     with col_tema_lec:
         texto_boton_tema = "☀️ Claro" if modo_oscuro else "🌙 Oscuro"
@@ -2124,7 +2131,7 @@ if not es_editor:
             unsafe_allow_html=True,
         )
 
-    st.divider()
+        st.divider()
     st.subheader("📈 Control de ventas, compras y balance")
     periodo_lec = st.selectbox(
         "Periodo",
@@ -3423,9 +3430,6 @@ else:
                 enumerar=True,
             )
 
-            # ==================================================================
-            # EDICIÓN COMPLETA DE PRODUCTO EN MODO EDITOR
-            # ==================================================================
             st.divider()
             st.subheader("✏️ Editar producto")
 
