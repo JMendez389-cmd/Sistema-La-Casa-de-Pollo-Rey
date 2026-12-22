@@ -318,7 +318,7 @@ def obtener_regla_producto(prod, reglas_globales):
         "umbral_amarillo": umbral_amarillo,
         "dias_suficiente": dias_suf,
         "dias_surtir": dias_sur,
-        "dias_bajo": dias_baj,
+        "dias_stock_bajo": dias_baj,
     }
 
 
@@ -498,14 +498,14 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
     sincronizar_resumen_producto(prod)
 
     if fechas_usadas:
-        unicas = []
+         unicas = []
         for f in fechas_usadas:
             if f not in unicas:
                 unicas.append(f)
         return ", ".join(unicas)
     return prod.get("fecha_vencimiento", "") or "Sin fecha"
 
-    def normalizar_lotes_producto(prod):
+def normalizar_lotes_producto(prod):
     unidad = prod.get("unidad", "Unidad")
     cant_total = round(float(prod.get("cantidad", 0.0)), 2)
     fecha_venc = str(prod.get("fecha_vencimiento") or "").strip()
@@ -998,7 +998,7 @@ def estilo_resaltado_estado(situacion, modo_oscuro=True):
     if modo_oscuro:
         if situacion in ("Buen estado", "Stock suficiente", "Reciente", "Buen estado / Rebaja"):
             return "rgba(22, 163, 74, 0.34)", "#F8FAFC"
-        if situacion in ("Próximo a vencer", "Por surtir pronto"):
+            if situacion in ("Próximo a vencer", "Por surtir pronto"):
             return "rgba(217, 119, 6, 0.38)", "#FEF9C3"
         if situacion in ("Vencido", "Vencido / Mal estado", "Poco producto", "Merma / Vencido", "Nuevo ingreso en mal estado"):
             return "rgba(220, 38, 38, 0.38)", "#FEF2F2"
@@ -1012,7 +1012,8 @@ def estilo_resaltado_estado(situacion, modo_oscuro=True):
             return "#FECACA", "#111827"
         return "#F1F5F9", "#111827"
 
-        def preparar_df_enumerado(df_visible):
+
+def preparar_df_enumerado(df_visible):
     df_num = df_visible.copy().reset_index(drop=True)
     df_num.insert(0, "#", [str(i + 1) for i in range(len(df_num))])
     return df_num
@@ -1506,7 +1507,6 @@ def aplicar_css_tema(modo_oscuro: bool, paleta: dict):
         padding: 0 !important;
         align-items: center !important;
     }}
-
     div[data-testid="stNumberInput"] button {{
         background: {step_bg} !important;
         color: {step_fg} !important;
@@ -1998,7 +1998,7 @@ if not es_editor:
                 forzar_suficiente=bool(p.get("forzar_stock_suficiente", False)),
                 prod=p,
                 reglas_globales=reglas_inv,
-            )
+                )
             filas_lec.append({
                 "Producto": p["nombre"],
                 "Categoría": p.get("categoria", "General"),
@@ -2010,7 +2010,6 @@ if not es_editor:
                 "_situacion": situacion,
                 "_nivel_stock": nivel_stk,
             })
-
         df_lec = pd.DataFrame(filas_lec)
 
         lf1, lf2, lf3 = st.columns(3)
@@ -2499,7 +2498,7 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                 guardar_datos(datos)
                 st.session_state["limpiar_nueva_unidad"] = True
                 st.session_state["msg_ajustes_inv"] = f"Unidad '{u_limpia}' agregada."
-                st.rerun()
+                 st.rerun()
 
     with col_u_del:
         st.markdown("**Eliminar unidad**")
@@ -2999,7 +2998,7 @@ else:
     div[class*="st-key-btn_nav_"],
     div[class*="st-key-btn_nav_"] > div,
     div[class*="st-key-btn_nav_"] button {{
-        background-color: transparent !important;
+                background-color: transparent !important;
         box-shadow: none !important;
     }}
     div[class*="st-key-btn_nav_"] button {{
@@ -3499,7 +3498,7 @@ else:
                     key=f"ed_cad_{prod_edit['id']}",
                 )
 
-                tiene_eq_ed_act = tiene_equivalencia_activa(prod_edit)
+               tiene_eq_ed_act = tiene_equivalencia_activa(prod_edit)
                 eq_ed_chk = st.checkbox(
                     "Configurar unidad menor y equivalencia (ej. Bolsa -> Libra)",
                     value=tiene_eq_ed_act,
@@ -3999,7 +3998,7 @@ else:
                 sin_existencia_comp = cant_c <= 0
                 sin_fecha_efectiva_comp = sin_existencia_comp or bool(sin_caducidad_comp)
                 fecha_cad_1_str = "" if sin_fecha_efectiva_comp else fecha_cad_nueva.strftime("%Y-%m-%d")
-
+                
                 lotes_a_sumar = []
                 if not sin_existencia_comp:
                     if cant_1_c > 0:
@@ -4009,7 +4008,6 @@ else:
                             round(float(lce["cantidad"]), 2),
                             "" if sin_caducidad_comp else str(lce.get("fecha_vencimiento") or "").strip(),
                         ))
-
                 lote_igual = next(
                     (p for p in datos["productos"]
                      if p["nombre"].lower() == nombre_final.lower()
@@ -4500,8 +4498,7 @@ else:
             preparar_confirmacion_eliminacion("vta_ultimo_sel_borrar", sel_vta_borrar, "conf_vta_borrar", "clave_elim_vta", "vta_limpiar_next")
 
             confirmar_vta = st.checkbox("Confirmar eliminación", key="conf_vta_borrar")
-            clave_vta = st.text_input("Contraseña *", type="password", key="clave_elim_vta")
-
+                        clave_vta = st.text_input("Contraseña *", type="password", key="clave_elim_vta")
             if st.button("Eliminar venta", type="primary", key="btn_elim_vta", disabled=not confirmar_vta):
                 if confirmar_vta and clave_vta == clave_vta_req:
                     id_vta_borrar = opciones_vta_elim[sel_vta_borrar]
@@ -5001,8 +4998,7 @@ else:
                 modo_oscuro=modo_oscuro,
                 estilos_celdas=estilizar_notificaciones(df_notif_visible, estilos_notif, modo_oscuro=modo_oscuro),
                 enumerar=True,
-            )
-
+                            )
             st.divider()
             st.subheader("Ocultar notificación")
             clave_notif_req = obtener_clave_seccion(datos, "notificaciones")
