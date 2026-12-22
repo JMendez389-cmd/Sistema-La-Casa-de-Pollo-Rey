@@ -2574,7 +2574,7 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                 u_amarillo_p = float(reg_p_act["umbral_amarillo"])
                 d_suf_p = int(reg_p_act["dias_suficiente"])
                 d_sur_p = int(reg_p_act["dias_surtir"])
-                d_baj_p = int(reg_p_act["dias_bajo"])
+               d_baj_p = int(float(reg_p_act.get("días_bajo", reg_p_act.get("dias_bajo", 0)) or 0))
             else:
                 forzar_val = False
                 activar_custom_val = True
