@@ -497,8 +497,8 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
     prod["lotes"] = [l for l in prod["lotes"] if float(l.get("cantidad", 0.0)) > 0.0001]
     sincronizar_resumen_producto(prod)
 
-    if fechas_usadas:
-         unicas = []
+if fechas_usadas:
+        unicas = []
         for f in fechas_usadas:
             if f not in unicas:
                 unicas.append(f)
