@@ -497,7 +497,7 @@ def descontar_con_equivalencia(prod, cantidad_pedida, unidad_pedida):
     prod["lotes"] = [l for l in prod["lotes"] if float(l.get("cantidad", 0.0)) > 0.0001]
     sincronizar_resumen_producto(prod)
 
-if fechas_usadas:
+    if fechas_usadas:
         unicas = []
         for f in fechas_usadas:
             if f not in unicas:
@@ -995,22 +995,24 @@ def descontar_de_lotes(prod, cantidad_a_descontar):
 
 
 def estilo_resaltado_estado(situacion, modo_oscuro=True):
+    situacion = str(situacion or "").strip()
+
     if modo_oscuro:
         if situacion in ("Buen estado", "Stock suficiente", "Reciente", "Buen estado / Rebaja"):
             return "rgba(22, 163, 74, 0.34)", "#F8FAFC"
-            if situacion in ("Próximo a vencer", "Por surtir pronto"):
+        if situacion in ("Próximo a vencer", "Por surtir pronto"):
             return "rgba(217, 119, 6, 0.38)", "#FEF9C3"
         if situacion in ("Vencido", "Vencido / Mal estado", "Poco producto", "Merma / Vencido", "Nuevo ingreso en mal estado"):
             return "rgba(220, 38, 38, 0.38)", "#FEF2F2"
         return "rgba(56, 189, 248, 0.14)", "#F1F5F9"
-    else:
-        if situacion in ("Buen estado", "Stock suficiente", "Reciente", "Buen estado / Rebaja"):
-            return "#BBF7D0", "#111827"
-        if situacion in ("Próximo a vencer", "Por surtir pronto"):
-            return "#FEF08A", "#111827"
-        if situacion in ("Vencido", "Vencido / Mal estado", "Poco producto", "Merma / Vencido", "Nuevo ingreso en mal estado"):
-            return "#FECACA", "#111827"
-        return "#F1F5F9", "#111827"
+
+    if situacion in ("Buen estado", "Stock suficiente", "Reciente", "Buen estado / Rebaja"):
+        return "#BBF7D0", "#111827"
+    if situacion in ("Próximo a vencer", "Por surtir pronto"):
+        return "#FEF08A", "#111827"
+    if situacion in ("Vencido", "Vencido / Mal estado", "Poco producto", "Merma / Vencido", "Nuevo ingreso en mal estado"):
+        return "#FECACA", "#111827"
+    return "#F1F5F9", "#111827"
 
 
 def preparar_df_enumerado(df_visible):
@@ -2498,7 +2500,7 @@ elif vista_lateral == etiqueta_ajustes_inv_menu:
                 guardar_datos(datos)
                 st.session_state["limpiar_nueva_unidad"] = True
                 st.session_state["msg_ajustes_inv"] = f"Unidad '{u_limpia}' agregada."
-                 st.rerun()
+                st.rerun()
 
     with col_u_del:
         st.markdown("**Eliminar unidad**")
@@ -3498,7 +3500,7 @@ else:
                     key=f"ed_cad_{prod_edit['id']}",
                 )
 
-               tiene_eq_ed_act = tiene_equivalencia_activa(prod_edit)
+                tiene_eq_ed_act = tiene_equivalencia_activa(prod_edit)
                 eq_ed_chk = st.checkbox(
                     "Configurar unidad menor y equivalencia (ej. Bolsa -> Libra)",
                     value=tiene_eq_ed_act,
@@ -4498,7 +4500,7 @@ else:
             preparar_confirmacion_eliminacion("vta_ultimo_sel_borrar", sel_vta_borrar, "conf_vta_borrar", "clave_elim_vta", "vta_limpiar_next")
 
             confirmar_vta = st.checkbox("Confirmar eliminación", key="conf_vta_borrar")
-                        clave_vta = st.text_input("Contraseña *", type="password", key="clave_elim_vta")
+            clave_vta = st.text_input("Contraseña *", type="password", key="clave_elim_vta")
             if st.button("Eliminar venta", type="primary", key="btn_elim_vta", disabled=not confirmar_vta):
                 if confirmar_vta and clave_vta == clave_vta_req:
                     id_vta_borrar = opciones_vta_elim[sel_vta_borrar]
